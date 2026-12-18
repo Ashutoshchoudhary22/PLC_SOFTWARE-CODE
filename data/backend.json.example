@@ -1,0 +1,10 @@
+{
+  "backendBaseUrl": "https://hmi.dynacleanindustries.com",
+  "canRequireResponse": true,
+  "cameraAutoSave": true,
+  "_apiEndpoint": "https://hmi.dynacleanindustries.com/api/",
+  "_localDevExample": "http://100.90.128.80:4002",
+  "_cameraVideos": "POST /api/camera-videos — deploy latest backend on production first",
+  "cameraClipSec": 1,
+  "_cameraClipSec": "1 = new clip to DB every second per channel (heavy); 600 = 10 min",
+}
