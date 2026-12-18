@@ -74,8 +74,8 @@ from hardware.coolmay_plc import (
     outputs_for_qml,
     plc_can_interface_ready,
     register_plc_tx_result_callback,
+    row_for_y,
 )
-from hardware.plc_output_map import row_for_y
 
 try:
     from logic.socket_client import (
