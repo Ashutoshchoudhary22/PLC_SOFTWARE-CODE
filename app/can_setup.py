@@ -1,50 +1,85 @@
+"""Bring up can0 before HMI32 / PLC CAN (fixes candump 'Network is down')."""
+
 import os
 import subprocess
 import sys
+import time
+from typing import Optional
 
 from app.config import log
-from hardware.can_sender import start_can_monitor
+
+CAN_INTERFACE = os.environ.get("CAN_INTERFACE", "can0")
+_last_setup_monotonic = 0.0
+_SETUP_MIN_INTERVAL_SEC = 10.0
 
 
-def setup_can_bus() -> None:
-    """Bring up can0 on Linux. Bitrate from CAN_BITRATE (default 250000). No-op on Windows."""
+def _bitrate() -> int:
+    try:
+        return int(os.environ.get("CAN_BITRATE", "250000").strip())
+    except (TypeError, ValueError):
+        return 250000
+
+
+def _run(cmd: list, *, timeout: float = 8.0) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def can_link_is_up(ifname: Optional[str] = None) -> bool:
+    if sys.platform != "linux":
+        return False
+    iface = ifname or CAN_INTERFACE
+    try:
+        r = _run(["ip", "link", "show", iface], timeout=3)
+        return r.returncode == 0 and "state UP" in (r.stdout or "")
+    except Exception as exc:
+        log(f"CAN: link check failed: {exc}")
+        return False
+
+
+def setup_can_bus(*, force: bool = False) -> bool:
+    from hardware.can_sender import reset_can_hardware, start_can_monitor
+
+    global _last_setup_monotonic
+
     if sys.platform != "linux":
         log("CAN setup: skipped (not Linux)")
-        # Even on Windows, start the monitor (will just use no-op)
         start_can_monitor()
-        return
+        return False
 
-    try:
-        bitrate = int(os.environ.get("CAN_BITRATE", "250000").strip())
-    except (TypeError, ValueError):
-        bitrate = 250000
+    now = time.monotonic()
+    if not force and can_link_is_up() and (now - _last_setup_monotonic) < _SETUP_MIN_INTERVAL_SEC:
+        start_can_monitor()
+        return True
 
-    # restart-ms: auto-recover from bus-off / error-passive after wiring glitches
-    steps = [
-        ["sudo", "ip", "link", "set", "can0", "down"],
-        [
-            "sudo",
-            "ip",
-            "link",
-            "set",
-            "can0",
-            "type",
-            "can",
-            "bitrate",
-            str(bitrate),
-            "restart-ms",
-            "100",
-            "loopback",
-            "off",
-        ],
-        ["sudo", "ip", "link", "set", "can0", "up"],
-    ]
-    for cmd in steps:
+    _last_setup_monotonic = now
+    iface = CAN_INTERFACE
+    bitrate = _bitrate()
+
+    for cmd in (
+        ["sudo", "ip", "link", "set", iface, "down"],
+        ["sudo", "ip", "link", "set", iface, "type", "can", "bitrate", str(bitrate)],
+        ["sudo", "ip", "link", "set", iface, "up"],
+    ):
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=2)
-            log(f"CAN: {' '.join(cmd)} -> {r.returncode}")
+            r = _run(cmd)
+            log(f"CAN: {' '.join(cmd)} -> rc={r.returncode}")
         except Exception as exc:
             log(f"CAN: {' '.join(cmd)} failed: {exc}")
-    
-    # Start the CAN receiver thread automatically
+
+    up = can_link_is_up(iface)
+    if up:
+        log(f"CAN: {iface} UP @ {bitrate}")
+        try:
+            reset_can_hardware()
+        except Exception:
+            pass
+    else:
+        log(f"CAN: {iface} still DOWN — run: sh scripts/setup_can0.sh")
     start_can_monitor()
+    return up
+
+
+def ensure_can_link_up() -> bool:
+    if can_link_is_up():
+        return True
+    return setup_can_bus(force=True)

@@ -504,6 +504,21 @@ def _reset_bus():
         _bus_recv = None
 
 
+def reset_can_hardware() -> None:
+    """Close socketcan handles after ip link set can0 up/down."""
+    _reset_bus()
+
+
+def _bring_up_can_if_needed() -> None:
+    try:
+        from app.can_setup import can_link_is_up, ensure_can_link_up
+
+        if not can_link_is_up():
+            ensure_can_link_up()
+    except Exception as exc:
+        print(f"[DEBUG] CAN link bring-up skipped: {exc}")
+
+
 def _open_can_bus(label: str, can_filters=None):
     print(f"[DEBUG] Trying to open CAN bus {CAN_INTERFACE} ({label})")
     kwargs = {
@@ -527,6 +542,7 @@ def _get_send_bus():
     with _bus_lock:
         if _bus_send is not None:
             return _bus_send
+        _bring_up_can_if_needed()
         try:
             _bus_send = _open_can_bus("send")
         except Exception as e:
@@ -544,6 +560,7 @@ def _get_recv_bus():
     with _bus_lock:
         if _bus_recv is not None:
             return _bus_recv
+        _bring_up_can_if_needed()
         try:
             _bus_recv = _open_can_bus("recv", can_filters=_RECV_CAN_FILTERS)
         except Exception as e:
@@ -1058,6 +1075,12 @@ def can_send(cmd: int, state: int, force: bool = False) -> bool:
     _msg_queue.put((cmd, state))
     _last_cmd = cmd
     _last_state = state
+    try:
+        from hardware.hmi32_plc_mirror import mirror_hmi32_can_to_plc
+
+        mirror_hmi32_can_to_plc(cmd, state)
+    except Exception as exc:
+        print(f"[PLC] mirror hook error: {exc}")
     return True
 
 

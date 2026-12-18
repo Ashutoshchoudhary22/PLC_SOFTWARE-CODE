@@ -74,8 +74,8 @@ from hardware.coolmay_plc import (
     outputs_for_qml,
     plc_can_interface_ready,
     register_plc_tx_result_callback,
-    row_for_y,
 )
+from hardware.plc_output_map import row_for_y
 
 try:
     from logic.socket_client import (
@@ -1337,6 +1337,9 @@ class MachineBridge(QObject):
     @pyqtSlot(str, bool, result=bool)
     def sendPlcDigitalOutput(self, y_id: str, turn_on: bool):
         """Queue PLC ON/OFF; does not assert physical output state."""
+        from app.can_setup import ensure_can_link_up
+
+        ensure_can_link_up()
         if turn_on and is_emergency_active():
             msg = "Emergency active — PLC outputs blocked (ON)."
             self.commandErrorOccurred.emit(msg, "warning")

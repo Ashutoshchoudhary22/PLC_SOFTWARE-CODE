@@ -164,6 +164,20 @@ def _send_can(cmd: int, state: int, force: bool = False):
         _can_states[cmd] = state
 
 
+def _plc_exclusive_outputs(*, litter_on: bool) -> None:
+    try:
+        from hardware.coolmay_plc import send_plc_digital_output
+
+        if litter_on:
+            send_plc_digital_output("Y011", False)
+            send_plc_digital_output("Y010", True)
+        else:
+            send_plc_digital_output("Y010", False)
+            send_plc_digital_output("Y011", True)
+    except Exception as exc:
+        print(f"[PLC] litter/sweep exclusive: {exc}")
+
+
 def set_sweeping_forced_off_ui(cb):
     """Sweeper page: when litter picker turns on, force the SWEEPING card to show OFF."""
     global _sweeping_forced_off_ui
@@ -535,6 +549,8 @@ class Machine:
         global _sweeping_state
         print(f"AUTO SWEEPING OFF{relay_log('SWEEP_ON')}")
         self._sweep_relay_line_off()
+        _send_can(0x11, 0, force=True)
+        _can_states[0x11] = 0
         _sweeping_state = False
         _notify_sweeping_forced_off_ui()
 
@@ -546,6 +562,8 @@ class Machine:
         else:
             print(f"LITTER PICKER OFF{relay_log('LITTER_ON')}")
             self._litter_relay_line_off()
+            _send_can(0x10, 0, force=True)
+            _can_states[0x10] = 0
             _litter_state = False
 
     def _accrue_pa0_fan_only_if_running(self):
@@ -577,7 +595,9 @@ class Machine:
         # print(f"LITTER PICKER ON{relay_log('LITTER_ON')}")
         self._litter_relay_line_on()
         _send_can(0x10, 1)
+        _can_states[0x10] = 1
         _can_states[0x11] = 0
+        _plc_exclusive_outputs(litter_on=True)
         _litter_state = True
         if _suction_start_time is None:
             _suction_start_time = time.time()
@@ -776,7 +796,9 @@ class Machine:
         # print(f"AUTO SWEEPING ON{relay_log('SWEEP_ON')}")
         self._sweep_relay_line_on()
         _send_can(0x11, 1)
+        _can_states[0x11] = 1
         _can_states[0x10] = 0
+        _plc_exclusive_outputs(litter_on=False)
         _sweeping_state = True
 
     def auto_sweeping_off(self):

@@ -24,6 +24,8 @@ from app.mdvr_controller import MdvrController
 from app.mdvr_video_item import MdvrVideoItem
 
 apply_backend_json_runtime_env()
+os.environ.setdefault("PLC_MIRROR_HMI32", "1")
+os.environ.setdefault("CAN_BITRATE", "250000")
 
 _hmi_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 _gst_wrapper = os.path.join(_hmi_root, "..", "video-capture-code", "gst-plugin-scanner-wrapper.sh")
@@ -152,6 +154,10 @@ def _configure_qt_env():
 
 
 def run():
+    if sys.platform == "linux":
+        from app.can_setup import setup_can_bus
+
+        setup_can_bus(force=True)
     ensure_paths()
     backend_url = ensure_backend_url_configured()
     try:
@@ -195,7 +201,6 @@ def run():
     except Exception:
         pass
 
-    setup_can_bus()
     _configure_qt_env()
 
     try:
