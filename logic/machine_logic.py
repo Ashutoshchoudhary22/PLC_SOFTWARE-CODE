@@ -178,6 +178,21 @@ def _plc_exclusive_outputs(*, litter_on: bool) -> None:
         print(f"[PLC] litter/sweep exclusive: {exc}")
 
 
+def _plc_rear_brush_exclusive(*, up_on: bool) -> None:
+    """Y002 RB UP vs Y003 RB DOWN — only one PLC output on at a time."""
+    try:
+        from hardware.coolmay_plc import send_plc_digital_output
+
+        if up_on:
+            send_plc_digital_output("Y003", False)
+            send_plc_digital_output("Y002", True)
+        else:
+            send_plc_digital_output("Y002", False)
+            send_plc_digital_output("Y003", True)
+    except Exception as exc:
+        print(f"[PLC] rear brush exclusive: {exc}")
+
+
 def set_sweeping_forced_off_ui(cb):
     """Sweeper page: when litter picker turns on, force the SWEEPING card to show OFF."""
     global _sweeping_forced_off_ui
@@ -899,9 +914,10 @@ class Machine:
         # print(f"BRUSH UP OFF (Rear){relay_log('REAR_UP')}")
         hw.REAR_UP.off()
         _rear_up_state = False
+        _send_can(0x0C, 0, force=True)
         hw.REAR_DOWN.on()
         _send_can(0x0D, 1)
-        _can_states[0x0C] = 0
+        _plc_rear_brush_exclusive(up_on=False)
         _rear_down_state = True
 
     def rear_brush_up(self):
@@ -909,9 +925,10 @@ class Machine:
         # print(f"BRUSH DOWN OFF (Rear){relay_log('REAR_DOWN')}")
         hw.REAR_DOWN.off()
         _rear_down_state = False
+        _send_can(0x0D, 0, force=True)
         hw.REAR_UP.on()
         _send_can(0x0C, 1)
-        _can_states[0x0D] = 0
+        _plc_rear_brush_exclusive(up_on=True)
         _rear_up_state = True
 
     def rear_brush_down_off(self):

@@ -140,28 +140,6 @@ Rectangle {
         }
 
         SidebarItem {
-            iconText: "🏭"
-            labelText: "PLC Outputs"
-            pageName: "PlcDigitalOutputsPage"
-            isActive: sidebar.activeItem === "PlcDigitalOutputsPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("PlcDigitalOutputsPage")
-        }
-
-        SidebarItem {
-            iconText: "🧪"
-            labelText: "PCB Plate Inputs"
-            pageName: "PcbPlateInputsPage"
-            isActive: sidebar.activeItem === "PcbPlateInputsPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("PcbPlateInputsPage")
-        }
-
-        SidebarItem {
             iconText: "📷"
             labelText: "Cameras + MDVR"
             pageName: "CameraPage"

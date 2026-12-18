@@ -48,8 +48,6 @@ ApplicationWindow {
         "Hmi32Monitor": "Hmi32Monitor.qml",
         "A25Sensor": "A25Sensor.qml",
         "WaterPressurePage": "WaterPressurePage.qml",
-        "PcbPlateInputsPage": "PcbPlateInputsPage.qml",
-        "PlcDigitalOutputsPage": "PlcDigitalOutputsPage.qml",
         "CameraPage": "CameraPage.qml",
         "GpsTrackPage": "GpsTrackPage.qml",
         "LiveMapPage": "LiveMapPage.qml"
