@@ -79,6 +79,7 @@ from hardware.plc_telemetry import (
     ad0_display_text,
     ad1_display_text,
     da0_display_text,
+    da1_display_text,
     d14_display_text,
     d200_display_text,
     get_snapshot as get_plc_telemetry_snapshot,
@@ -197,10 +198,6 @@ _MACHINE_CAN_UI_ARM = {
     "jet_off": (0x02, 0),
     "spray_on": (0x03, 1),
     "spray_off": (0x03, 0),
-    "filter_clean_phase_purge": (0x12, 1),
-    "filter_clean_phase_motor": (0x14, 1),
-    "filter_clean_phase_user_stopped": (0x13, 1),
-    "filter_clean_phase_finish": (0x13, 0),
     "auto_sweeping_on": (0x11, 1),
     "auto_sweeping_off": (0x11, 0),
     "dump_up_on": (0x04, 1),
@@ -1129,6 +1126,13 @@ class MachineBridge(QObject):
         print(f"[DEBUG] MachineBridge.setPlcSuctionDa0({ui_value}, force={force})")
         self.machine.suction_set_da0_ui(int(ui_value), force=bool(force))
 
+    @pyqtSlot(int)
+    @pyqtSlot(int, bool)
+    def setPlcDa1(self, ui_value, force=False):
+        """Send DA1 slider setpoint on CAN 0x102 K54; use getPlcDa1Display() for feedback."""
+        print(f"[DEBUG] MachineBridge.setPlcDa1({ui_value}, force={force})")
+        self.machine.da1_set_ui(int(ui_value), force=bool(force))
+
     @pyqtSlot()
     def suctionOff(self):
         self._machine("suction_off")
@@ -1160,26 +1164,26 @@ class MachineBridge(QObject):
     def vacuumOff(self):
         self._machine("vacuum_off")
 
-    # ----- Filter clean -----
+    # ----- Filter clean (PLC Y027/Y030/Y031 only — no STM32 0x12–0x14) -----
     @pyqtSlot()
     def filterCleanPhasePurge(self):
-        self._machine("filter_clean_phase_purge")
+        self._run_machine("filter_clean_phase_purge", self.machine.filter_clean_phase_purge)
 
     @pyqtSlot()
     def filterCleanPhaseMotor(self):
-        self._machine("filter_clean_phase_motor")
+        self._run_machine("filter_clean_phase_motor", self.machine.filter_clean_phase_motor)
 
     @pyqtSlot()
     def filterCleanPhaseUserStopped(self):
-        self._machine("filter_clean_phase_user_stopped")
+        self._run_machine("filter_clean_phase_user_stopped", self.machine.filter_clean_phase_user_stopped)
 
     @pyqtSlot()
     def filterCleanPhaseFinish(self):
-        self._machine("filter_clean_phase_finish")
+        self._run_machine("filter_clean_phase_finish", self.machine.filter_clean_phase_finish)
 
     @pyqtSlot()
     def filterCleanOff(self):
-        self._machine("filter_clean_off")
+        self._run_machine("filter_clean_off", self.machine.filter_clean_off)
 
     # ----- Dump -----
     @pyqtSlot()
@@ -1475,6 +1479,10 @@ class MachineBridge(QObject):
     @pyqtSlot(result=str)
     def getPlcDa0Display(self):
         return da0_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcDa1Display(self):
+        return da1_display_text(self._plc_can_ready_for_analog())
 
     @pyqtSlot(result=str)
     def getPlcD14Display(self):

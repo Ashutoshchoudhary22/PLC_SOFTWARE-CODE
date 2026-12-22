@@ -16,15 +16,23 @@ from hardware.can_sender import enqueue_can_frame, is_can_bus_ready, _get_timest
 
 PLC_CAN_ID = 0x102
 PLC_DA0_CAN_ID = int(os.environ.get("PLC_DA0_CAN_ID", "0x102"), 0)
+PLC_DA1_CAN_ID = int(os.environ.get("PLC_DA1_CAN_ID", "0x102"), 0)
 PLC_DLC = 8
 # Suction / DA0: HMI UI 0–4000 = PLC D8050 0–4000 (0–5 V AO).
 PLC_DA0_SET_CMD = int(os.environ.get("PLC_DA0_SET_CMD", "53"), 0)  # 0x35 / K53
 PLC_DA0_RAW_MAX = 4000
 PLC_DA0_UI_MAX = int(os.environ.get("PLC_DA0_UI_MAX", "4000"))
+# DA1: same 0–4000 scale → D8051. Same CAN 0x102 as DA0 (D8442=K258), command K54 (0x36).
+PLC_DA1_SET_CMD = int(os.environ.get("PLC_DA1_SET_CMD", "54"), 0)  # 0x36 / K54
+PLC_DA1_RAW_MAX = 4000
+PLC_DA1_UI_MAX = int(os.environ.get("PLC_DA1_UI_MAX", "4000"))
 
 _last_da0_raw = -1
 _last_da0_tx = 0.0
 _da0_lock = threading.Lock()
+_last_da1_raw = -1
+_last_da1_tx = 0.0
+_da1_lock = threading.Lock()
 
 # Per-output last TX metadata: idle | queued | sent | failed
 _tx_status: Dict[str, dict] = {}
@@ -90,6 +98,15 @@ def plc_can_interface_ready() -> bool:
 
 def plc_suction_da0_enabled() -> bool:
     return os.environ.get("PLC_SUCTION_DA0", "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def plc_da1_enabled() -> bool:
+    return os.environ.get("PLC_DA1", "1").strip().lower() in (
         "1",
         "true",
         "yes",
@@ -193,6 +210,97 @@ def send_plc_da0_from_suction_ui(ui: int, *, force: bool = False) -> bool:
 
 def send_plc_da0_from_suction_percent(percent: int) -> bool:
     return send_plc_da0_from_suction_ui(int(round(percent * PLC_DA0_UI_MAX / 100.0)))
+
+
+def da1_ui_to_d8051(ui: int) -> int:
+    u = max(0, min(PLC_DA1_UI_MAX, int(ui)))
+    if PLC_DA1_UI_MAX <= 0:
+        return 0
+    return int(round(u * PLC_DA1_RAW_MAX / float(PLC_DA1_UI_MAX)))
+
+
+def d8051_to_da1_ui(raw: int) -> int:
+    r = max(0, min(PLC_DA1_RAW_MAX, int(raw)))
+    if PLC_DA1_RAW_MAX <= 0:
+        return 0
+    return int(round(r * PLC_DA1_UI_MAX / float(PLC_DA1_RAW_MAX)))
+
+
+def last_da1_raw() -> int:
+    with _da1_lock:
+        return int(_last_da1_raw)
+
+
+def send_plc_da1_raw(raw: int, *, force: bool = False) -> bool:
+    """
+    Queue DA1 setpoint on CAN PLC_DA1_CAN_ID (default 0x102; D8442=K258).
+    Frame: byte0=K54, byte1=0, byte2-3=D8051 uint16 LE.
+    Coolmay packs CAN as 16-bit words, so this yields D800=54, D801=D8051
+    if the PLC RX ID (D8442) actually accepts this frame.
+    """
+    global _last_da1_raw, _last_da1_tx
+    if not plc_da1_enabled():
+        return False
+
+    value = max(0, min(PLC_DA1_RAW_MAX, int(raw)))
+    if value == 0:
+        force = True
+    now = time.monotonic()
+    with _da1_lock:
+        if not force and _last_da1_raw == value and (now - _last_da1_tx) < 0.2:
+            return True
+        if (
+            not force
+            and _last_da1_raw >= 0
+            and abs(value - _last_da1_raw) < 4
+            and (now - _last_da1_tx) < 0.06
+        ):
+            return True
+        _last_da1_raw = value
+        _last_da1_tx = now
+
+    cmd_byte = int(PLC_DA1_SET_CMD) & 0xFF
+    lo = value & 0xFF
+    hi = (value >> 8) & 0xFF
+    payload = [cmd_byte, 0, lo, hi] + [0] * (PLC_DLC - 4)
+
+    if not plc_can_interface_ready():
+        try:
+            from app.can_setup import ensure_can_link_up
+
+            ensure_can_link_up()
+        except Exception:
+            pass
+    if not plc_can_interface_ready():
+        print("[PLC] DA1 TX skipped — CAN bus not ready")
+        return False
+
+    ui_scale = d8051_to_da1_ui(value)
+    print(
+        f"[PLC] queue DA1 id=0x{int(PLC_DA1_CAN_ID):03X} D8051={value} ui={ui_scale} "
+        f"cmd=0x{cmd_byte:02X}"
+    )
+    entry = {
+        "timestamp": _get_timestamp_ms(),
+        "arbitration_id": int(PLC_DA1_CAN_ID),
+        "data": payload,
+        "type": "plc",
+        "direction": "ui",
+        "name": f"DA1 set ui={ui_scale} (D8051={value})",
+        "da1_raw": value,
+        "da1_ui": ui_scale,
+        "cmd_byte": cmd_byte,
+    }
+    _push_message_log(entry)
+
+    return enqueue_can_frame(int(PLC_DA1_CAN_ID), payload)
+
+
+def send_plc_da1_from_ui(ui: int, *, force: bool = False) -> bool:
+    ui_clamped = max(0, min(PLC_DA1_UI_MAX, int(ui)))
+    if ui_clamped == 0:
+        force = True
+    return send_plc_da1_raw(da1_ui_to_d8051(ui_clamped), force=force)
 
 
 def _plc_log(

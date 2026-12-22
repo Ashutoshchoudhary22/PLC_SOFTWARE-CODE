@@ -7,7 +7,7 @@ import urllib.request
 from datetime import datetime
 import hardware.gpio_control as hw
 from hardware.relay_io_map import relay_log
-from hardware.can_sender import can_send, set_plc_suction_da0_ui, set_suction_speed
+from hardware.can_sender import can_send, set_plc_suction_da0_ui, set_plc_da1_ui, set_suction_speed
 
 # Runtime tracking (shared across all Machine instances)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -130,6 +130,16 @@ def set_can_send_cancel_callback(callback):
     _can_send_cancel_callback = callback
 
 
+def _send_plc_for_hmi_cmd(cmd: int, state: int) -> None:
+    """COOLMAY 0x102 from HMI32 cmd; rear 0x0C/0x0D skipped (handled in rear_brush_*)."""
+    try:
+        from hardware.hmi32_plc_mirror import mirror_hmi32_can_to_plc
+
+        mirror_hmi32_can_to_plc(int(cmd), int(state))
+    except Exception as exc:
+        print(f"[PLC] mirror for cmd 0x{int(cmd) & 0xFF:02X} state={state}: {exc}")
+
+
 def _send_can(cmd: int, state: int, force: bool = False):
     """Send CAN message and update UI feedback."""
     global _can_states, _can_send_callback, _can_send_cancel_callback
@@ -140,8 +150,15 @@ def _send_can(cmd: int, state: int, force: bool = False):
             except Exception as e:
                 print(f"[DEBUG] CAN UI cancel (emergency): {e}")
         return
-    # force=True for explicit OFF from UI (e.g. rearBrushUpOff) even if _can_states desynced
-    if force or _can_states.get(cmd) != state:
+    state_changed = force or _can_states.get(cmd) != state
+  # PLC 0x102: always mirror OFF; mirror ON when command is new (momentary gates/brushes).
+    if int(state) == 0:
+        _send_plc_for_hmi_cmd(cmd, 0)
+    elif state_changed:
+        _send_plc_for_hmi_cmd(cmd, 1)
+    if not state_changed:
+        return
+    if state_changed:
         if _can_send_callback:
             try:
                 _can_send_callback(cmd, state)
@@ -162,6 +179,11 @@ def _send_can(cmd: int, state: int, force: bool = False):
         except Exception:
             pass
         _can_states[cmd] = state
+
+
+def _plc_front_brush_down(turn_on: bool) -> None:
+    """Y001 FB DOWN — do not rely on 0x200 mirror only."""
+    _plc_rear_y("Y001", turn_on)
 
 
 def _plc_exclusive_outputs(*, litter_on: bool) -> None:
@@ -728,6 +750,10 @@ class Machine:
         """Slider 0–4000 → CAN 0x102 K53; DA0 on screen comes back via 0x101 telemetry."""
         set_plc_suction_da0_ui(int(ui), force=force)
 
+    def da1_set_ui(self, ui: int, *, force: bool = False) -> None:
+        """Slider 0–4000 → CAN 0x102 K54; DA1 on screen comes back via 0x103 D16."""
+        set_plc_da1_ui(int(ui), force=force)
+
     def suction_set_speed(self, percent: int):
         """Legacy 0–100 % command; STM32 0x15 if enabled. Prefer suction_set_da0_ui for PLC."""
         set_suction_speed(percent)
@@ -763,68 +789,37 @@ class Machine:
         # print(f"VACUUM OFF{relay_log('VACUUM')}")
         hw.VACUUM.off()
 
-    # ===== FILTER CLEAN (MCP2 0x27: PB3 open, PB4 close, PB5 motor) =====
-    def _filter_clean_print_state(self, pb3_open: bool, pb5_motor: bool, pb4_close: bool) -> None:
-        """3 outputs: whichever phase is active is ON; the other two show OFF in the log."""
-        # print(f"FCA OPEN PB3 {'ON' if pb3_open else 'OFF'}{relay_log('FILTER_ACT_OPEN')}")
-        # print(f"FILTER MOTOR PB5 {'ON' if pb5_motor else 'OFF'}{relay_log('FILTER_MOTOR')}")
-        # print(f"FCA CLOSE PB4 {'ON' if pb4_close else 'OFF'}{relay_log('FILTER_ACT_CLOSE')}")
-        pass
+    # ===== FILTER CLEAN → PLC Y027 / Y030 / Y031 (no STM32 0x12–0x14) =====
+    def _plc_filter_all_off(self) -> None:
+        _plc_rear_y("Y027", False)
+        _plc_rear_y("Y030", False)
+        _plc_rear_y("Y031", False)
 
     def filter_clean_phase_purge(self):
-        """PB3 OPEN on, PB4/PB5 off — start of cycle (5s purge on HMI)."""
-        try:
-            hw.FILTER_ACT_CLOSE.off()
-            hw.FILTER_MOTOR.off()
-            hw.FILTER_ACT_OPEN.on()
-            self._filter_clean_print_state(True, False, False)
-        except Exception:
-            pass
-        _send_can(0x12, 1)
+        """Y027 FCA OPEN on; Y030/Y031 off — 5s purge on HMI."""
+        _plc_rear_y("Y030", False)
+        _plc_rear_y("Y031", False)
+        _plc_rear_y("Y027", True)
 
     def filter_clean_phase_motor(self):
-        """After purge: PB3 off, PB5 motor runs until user stops."""
-        try:
-            hw.FILTER_ACT_OPEN.off()
-            hw.FILTER_MOTOR.on()
-            self._filter_clean_print_state(False, True, False)
-        except Exception:
-            pass
-        _send_can(0x12, 0)
-        _send_can(0x14, 1)
+        """Y031 FILTER MOTOR on; Y027 off."""
+        _plc_rear_y("Y027", False)
+        _plc_rear_y("Y030", False)
+        _plc_rear_y("Y031", True)
 
     def filter_clean_phase_user_stopped(self):
-        """User stopped motor: PB5 off, PB4 close actuator on."""
-        try:
-            hw.FILTER_MOTOR.off()
-            hw.FILTER_ACT_CLOSE.on()
-            self._filter_clean_print_state(False, False, True)
-        except Exception:
-            pass
-        _send_can(0x14, 0)
-        _send_can(0x13, 1)
+        """Y031 off; Y030 FCA CLOSE on."""
+        _plc_rear_y("Y027", False)
+        _plc_rear_y("Y031", False)
+        _plc_rear_y("Y030", True)
 
     def filter_clean_phase_finish(self):
-        """User finished: PB4 close actuator off."""
-        try:
-            hw.FILTER_ACT_CLOSE.off()
-            self._filter_clean_print_state(False, False, False)
-        except Exception:
-            pass
-        _send_can(0x13, 0)
+        """Y030 close off."""
+        _plc_rear_y("Y030", False)
 
     def filter_clean_off(self):
-        """Master reset / page reset — all filter lines off."""
-        try:
-            hw.FILTER_ACT_OPEN.off()
-            hw.FILTER_ACT_CLOSE.off()
-            hw.FILTER_MOTOR.off()
-            self._filter_clean_print_state(False, False, False)
-        except Exception:
-            pass
-        _send_can(0x12, 0)
-        _send_can(0x13, 0)
-        _send_can(0x14, 0)
+        """Master reset — all filter PLC outputs off."""
+        self._plc_filter_all_off()
 
     # ===== AUTO SWEEPING (MCP2 0x27 PB1 — exclusive with litter PB0 in software) =====
     def auto_sweeping_on(self):
@@ -849,23 +844,29 @@ class Machine:
     # ===== DUMP MOMENTARY =====
     def dump_up_on(self):
         # print(f"DUMP UP ON{relay_log('DUMP_UP')}")
+        _plc_rear_y("Y015", False)
+        _plc_rear_y("Y014", True)
         hw.DUMP_UP.on()
-        _send_can(0x04, 1)
+        _send_can(0x04, 1, force=True)
 
     def dump_up_off(self):
         # print(f"DUMP UP OFF{relay_log('DUMP_UP')}")
         hw.DUMP_UP.off()
-        _send_can(0x04, 0)
+        _plc_rear_y("Y014", False)
+        _send_can(0x04, 0, force=True)
 
     def dump_down_on(self):
         # print(f"DUMP DOWN ON{relay_log('DUMP_DOWN')}")
+        _plc_rear_y("Y014", False)
+        _plc_rear_y("Y015", True)
         hw.DUMP_DOWN.on()
-        _send_can(0x05, 1)
+        _send_can(0x05, 1, force=True)
 
     def dump_down_off(self):
         # print(f"DUMP DOWN OFF{relay_log('DUMP_DOWN')}")
         hw.DUMP_DOWN.off()
-        _send_can(0x05, 0)
+        _plc_rear_y("Y015", False)
+        _send_can(0x05, 0, force=True)
 
     def dump_left_on(self):
         # print(f"DUMP LEFT ON{relay_log('DUMP_LEFT')}")
@@ -878,23 +879,29 @@ class Machine:
     # ===== GATE MOMENTARY =====
     def gate_open_on(self):
         # print(f"GATE OPEN ON{relay_log('GATE_OPEN')}")
+        _plc_rear_y("Y013", False)
+        _plc_rear_y("Y012", True)
         hw.GATE_OPEN.on()
-        _send_can(0x06, 1)
+        _send_can(0x06, 1, force=True)
 
     def gate_open_off(self):
         # print(f"GATE OPEN OFF{relay_log('GATE_OPEN')}")
         hw.GATE_OPEN.off()
-        _send_can(0x06, 0)
+        _plc_rear_y("Y012", False)
+        _send_can(0x06, 0, force=True)
 
     def gate_close_on(self):
         # print(f"GATE CLOSE ON{relay_log('GATE_CLOSE')}")
+        _plc_rear_y("Y012", False)
+        _plc_rear_y("Y013", True)
         hw.GATE_CLOSE.on()
-        _send_can(0x07, 1)
+        _send_can(0x07, 1, force=True)
 
     def gate_close_off(self):
         # print(f"GATE CLOSE OFF{relay_log('GATE_CLOSE')}")
         hw.GATE_CLOSE.off()
-        _send_can(0x07, 0)
+        _plc_rear_y("Y013", False)
+        _send_can(0x07, 0, force=True)
 
     # ===== BRUSH UP / DOWN (Front) — print opposite OFF first, then commanded ON =====
     def brush_down(self):
@@ -902,8 +909,9 @@ class Machine:
         # print(f"BRUSH UP OFF (Front){relay_log('FRONT_UP')}")
         hw.FRONT_UP.off()
         _front_up_state = False
+        _plc_front_brush_down(True)
         hw.FRONT_DOWN.on()
-        _send_can(0x0F, 1)
+        _send_can(0x0F, 1, force=True)
         _can_states[0x0E] = 0
         _front_down_state = True
 
@@ -912,8 +920,9 @@ class Machine:
         # print(f"BRUSH DOWN OFF (Front){relay_log('FRONT_DOWN')}")
         hw.FRONT_DOWN.off()
         _front_down_state = False
+        _plc_front_brush_down(False)
         hw.FRONT_UP.on()
-        _send_can(0x0E, 1)
+        _send_can(0x0E, 1, force=True)
         _can_states[0x0F] = 0
         _front_up_state = True
 
@@ -921,14 +930,15 @@ class Machine:
         global _front_down_state
         # print(f"BRUSH DOWN OFF (Front){relay_log('FRONT_DOWN')}")
         hw.FRONT_DOWN.off()
-        _send_can(0x0F, 0)
+        _plc_front_brush_down(False)
+        _send_can(0x0F, 0, force=True)
         _front_down_state = False
 
     def brush_up_off(self):
         global _front_up_state
         # print(f"BRUSH UP OFF (Front){relay_log('FRONT_UP')}")
         hw.FRONT_UP.off()
-        _send_can(0x0E, 0)
+        _send_can(0x0E, 0, force=True)
         _front_up_state = False
 
     # ===== BRUSH UP / DOWN (Rear) — PLC Y002/Y003 first, then STM32 0x200 =====
@@ -981,7 +991,8 @@ class Machine:
         global _left_extend_state
         # print(f"BRUSH LEFT - EXTRACT OFF{relay_log('LEFT_EXTEND')}")
         hw.LEFT_EXTEND.off()
-        _send_can(0x08, 0)
+        _plc_rear_y("Y004", False)
+        _send_can(0x08, 0, force=True)
         _left_extend_state = False
 
     def brush_left_right_on(self):
@@ -998,7 +1009,8 @@ class Machine:
         global _left_retract_state
         # print(f"BRUSH LEFT - RIGHT OFF{relay_log('LEFT_RETRACT')}")
         hw.LEFT_RETRACT.off()
-        _send_can(0x09, 0)
+        _plc_rear_y("Y005", False)
+        _send_can(0x09, 0, force=True)
         _left_retract_state = False
 
     # ===== RIGHT EXTRACT / RETRACT — opposite OFF print first, then ON =====
@@ -1018,7 +1030,8 @@ class Machine:
         print("Machine.brush_right_left_off() CALLED!")
         # print(f"BRUSH RIGHT - EXTRACT OFF{relay_log('RIGHT_EXTEND')}")
         hw.RIGHT_EXTEND.off()
-        _send_can(0x0A, 0)
+        _plc_rear_y("Y006", False)
+        _send_can(0x0A, 0, force=True)
         _right_extend_state = False
 
     def brush_right_right_on(self):
@@ -1035,5 +1048,6 @@ class Machine:
         global _right_retract_state
         # print(f"BRUSH RIGHT - RIGHT OFF{relay_log('RIGHT_RETRACT')}")
         hw.RIGHT_RETRACT.off()
-        _send_can(0x0B, 0)
+        _plc_rear_y("Y007", False)
+        _send_can(0x0B, 0, force=True)
         _right_retract_state = False

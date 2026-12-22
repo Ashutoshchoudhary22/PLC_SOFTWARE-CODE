@@ -45,13 +45,15 @@ Rectangle {
     property bool frontUpGreenLocked: false
     property bool canUseExtractRetract: true
 
-    // PLC DA0 feedback (0–4000) from ladder via CAN 0x101 — not the slider echo
+    // PLC DA0 / DA1 feedback (0–4000) from ladder — not the slider echo
     property string plcDa0LadderValue: "—"
+    property string plcDa1LadderValue: "—"
 
     function refreshPlcDa0FromLadder() {
         if (typeof machineBridge === "undefined")
             return
         plcDa0LadderValue = machineBridge.getPlcDa0Display()
+        plcDa1LadderValue = machineBridge.getPlcDa1Display()
     }
 
     // Button colors - SAME machineBridge mapping
@@ -1236,6 +1238,46 @@ Rectangle {
                             font.bold: true
                         }
                     }
+                }
+            }
+        }
+
+        // ================= DA1 (mirrors DA0 / D8051) =================
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 72
+            radius: 7
+            color: cardBg
+            border.color: cyan
+            border.width: 2
+            clip: true
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 20
+                spacing: 10
+
+                Text {
+                    text: "LADDER DA1 (0–4000)"
+                    color: amber
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                Text {
+                    text: "same as DA0 · D8051"
+                    color: textDim
+                    font.pixelSize: 10
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Text {
+                    text: page.plcDa0LadderValue
+                    color: /^\d+$/.test(page.plcDa0LadderValue) ? cyan : textDim
+                    font.pixelSize: 16
+                    font.bold: true
                 }
             }
         }

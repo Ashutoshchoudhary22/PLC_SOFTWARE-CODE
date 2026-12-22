@@ -39,6 +39,10 @@ PLC_DIGITAL_OUTPUTS: List[PlcOutputRow] = [
     {"y": "Y024", "m": "M529", "on_cmd": 0x2F, "off_cmd": 0x30, "description": "BRUSH LIGHT", "requires_confirm_on": False},
     {"y": "Y025", "m": "M530", "on_cmd": 0x31, "off_cmd": 0x32, "description": "VAC", "requires_confirm_on": True},
     {"y": "Y026", "m": "M531", "on_cmd": 0x33, "off_cmd": 0x34, "description": "ENGINE START", "requires_confirm_on": True},
+    # Filter clean on PLC (octal: no Y028/Y029; site labels Y027/Y028/Y029 → Y027/Y030/Y031)
+    {"y": "Y027", "m": "M532", "on_cmd": 0x37, "off_cmd": 0x38, "description": "FCA OPEN", "requires_confirm_on": True},
+    {"y": "Y030", "m": "M533", "on_cmd": 0x39, "off_cmd": 0x3A, "description": "FCA CLOSE", "requires_confirm_on": True},
+    {"y": "Y031", "m": "M534", "on_cmd": 0x3B, "off_cmd": 0x3C, "description": "FILTER MOTOR", "requires_confirm_on": True},
 ]
 
 _BY_Y: Dict[str, PlcOutputRow] = {row["y"]: row for row in PLC_DIGITAL_OUTPUTS}

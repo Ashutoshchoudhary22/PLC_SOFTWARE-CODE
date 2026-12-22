@@ -13,6 +13,7 @@ Rectangle {
     property string plcAd1Temperature: "Waiting for PLC data"
     property string plcD200Count: "Waiting for PLC data"
     property string plcDa0Value: "Waiting for PLC data"
+    property string plcDa1Value: "Waiting for PLC data"
     property string plcD14Data: "Waiting for PLC data"
 
     function formatCanId(id) {
@@ -95,6 +96,7 @@ Rectangle {
         plcAd1Temperature = machineBridge.getPlcAd1TemperatureDisplay()
         plcD200Count = machineBridge.getPlcD200CountDisplay()
         plcDa0Value = machineBridge.getPlcDa0Display()
+        plcDa1Value = machineBridge.getPlcDa1Display()
         plcD14Data = machineBridge.getPlcD14Display()
     }
 
@@ -251,7 +253,7 @@ Rectangle {
         // PLC analog telemetry (CAN 0x101) + D14 block (CAN 0x103)
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 248
+            Layout.preferredHeight: 340
             color: root.bgCard
             border.color: root.border
             border.width: 1
@@ -376,6 +378,38 @@ Rectangle {
                                 text: hmi32MonitorRoot.plcDa0Value
                                 color: hmi32MonitorRoot.plcDa0Value === "CAN disconnected" ? root.errorRed
                                        : (/^\d+$/.test(hmi32MonitorRoot.plcDa0Value) ? root.iconColor : root.textDim)
+                                font.pixelSize: 22
+                                font.bold: true
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 16
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "DA1 Output (0-4000)"
+                            color: root.textDim
+                            font.pixelSize: 14
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52
+                            color: "#0a1a2a"
+                            border.color: /^\d+$/.test(hmi32MonitorRoot.plcDa1Value)
+                                     ? root.accentGreen : root.borderHover
+                            border.width: 2
+                            radius: 4
+                            Text {
+                                anchors.centerIn: parent
+                                text: hmi32MonitorRoot.plcDa1Value
+                                color: hmi32MonitorRoot.plcDa1Value === "CAN disconnected" ? root.errorRed
+                                       : (/^\d+$/.test(hmi32MonitorRoot.plcDa1Value) ? root.iconColor : root.textDim)
                                 font.pixelSize: 22
                                 font.bold: true
                             }

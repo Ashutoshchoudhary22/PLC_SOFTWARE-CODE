@@ -1,112 +1,28 @@
-COOLMAY CX3G + RK3588 — CAN & DA0 ladder reference
-==================================================
-Bus: can0 @ 250000, standard 11-bit frames, 8-byte DLC.
+COOLMAY CX3G + RK3588 — CAN DA0 + DA1 (mirrored)
+================================================
+D8442 = K258 → RX on 0x102 only.
 
-CAN IDs (this project)
-----------------------
-  PLC → RK3588  0x101  (257)  telemetry: AD0, AD1, D200, D8050 in D613→bytes 6-7
-  PLC → RK3588  0x103  (259)  optional D14 block (M600 ON)
-  RK3588 → PLC  0x104  (260)  DA0 slider commands (D8050 setpoint)
-  RK3588 → PLC  0x102  (258)  digital outputs (Y outputs) — if still used
+HMI: suction slider → CAN 0x102 K53 only (DA1 no separate TX).
+UI DA1 display = same 0x101 bytes 6-7 as DA0 (D8050).
 
-IMPORTANT: D8442 holds ONE RS2 remote/receive ID. If D8442=260 (0x104), frames
-on 0x102 are not seen unless the module accepts both (check manual) OR you also
-send digital commands on 0x104. Digital rungs below keep [= D8442 H102] only if
-you alternate D8442 or use 0x102 for everything (alternate section at end).
+Ladder — CAN receive (unchanged)
+--------------------------------
+  M8000 ── [= D800 K53] ── MOV D801 D8050
 
-HMI frame 0x102 (DA0) — Coolmay packs 2 CAN bytes per D register
-----------------------------------------------------------------
-  Byte 0: 53 (0x35)     → D800 low  → K53
-  Byte 1: 0             → D800 high (pad; same as digital 01 00)
-  Byte 2: D8050 LO      → D801 low
-  Byte 3: D8050 HI      → D801 high
-  Bytes 4-7: 0
+DA1 = copy of DA0 on register D8051 (add next rung):
+----------------------------------------------------
+  M8000 ── MOV D8050 D8051
 
-  Ladder: M8000 ── [= D800 K53] ── MOV D801 D8050
-  UI 0-4000 = D8050 0-4000 (1:1)
-  Examples:
-    0 mV     → 0     → cansend can0 102#3500000000000000
-    2500 mV  → 2000  → cansend can0 102#3500D00700000000
-    4000     → 4000  → cansend can0 102#3500A00F00000000
+Place after K53 rung, before RST M8423.
+Delete separate K54 / MOV D801 D8051 if not needed.
 
-1) CAN initialization (M8002 — first scan only, one block; delete duplicate rows 27 & 1089 duplicate)
-------------------------------------------------------------------------------------------------------
-  M8002  →  MOV K250 D8420       ; 250 kbps
-  M8002  →  MOV H10 D8421       ; RS2 / protocol
-  M8002  →  MOV K260 D8442      ; remote RX ID 0x104 (was K258 / 0x102 — change BOTH places)
-  M8002  →  SET M8426           ; multi-device
-  M8002  →  SET M8427           ; standard CAN frame (not extended)
-  M8002  →  RST M8429           ; clear comm timeout if stuck
-  M8002  →  RST M600            ; start with 0x101 TX path (optional)
+Telemetry 0x101 (M600 OFF)
+---------------------------
+  MOV D8050 D613          ; DA0 → bytes 6-7 (HMI DA0 + DA1 read this)
 
-Keep existing if already in project:
-  M8002  →  SET M8427
-  M8002  →  RST M8429
+Optional: MOV D8051 D612 only if you want DA1 echoed on bytes 4-5 (not required for HMI).
 
-2) PLC transmit ID (DO NOT CHANGE row ~103 / ~110)
----------------------------------------------------
-  M8000 ── NC M600 ── MOV K257 D8440    ; TX CAN ID 0x101
-  M8000 ── NO M600 ── MOV K259 D8440    ; TX CAN ID 0x103
-
-Handshake / ALT (keep your existing):
-  M8013 ── ALT M600          ; or M8425 ALT — your working scheme
-  M8425 ── RST M8422 / ALT M600 / RST M8425  ; as you already have
-
-3) DA0 receive from RK3588 (0x104) — place BEFORE telemetry pack & BEFORE RST M8423
------------------------------------------------------------------------------------
-Do NOT BMOV D800→D1000 for these; D1000 is used by digital sequence K1,K2,…
-
-  Rung A (low byte):
-    M8423 ── [= D8442 H104] ── [= D800 K53] ── MOV D801 D8050
-
-  Rung B (high byte):
-    M8423 ── [= D8442 H104] ── [= D800 K53] ── MUL D802 K256 D914
-
-  Rung C (combine):
-    M8423 ── [= D8442 H104] ── [= D800 K53] ── ADD D8050 D914 D8050
-
-  Digital outputs (K9-K52) stay on separate rungs with [= D800 Kxx] or [= D1000 Kxx]
-  per your working dump logic — do not mix with D1000 copy from D800 for DA0.
-
-  After ALL K9-K52 (and DA0 A-C), ONE RST:
-    M8423 ── RST M8423
-
-Order in one scan (top → bottom):
-  … digital decode K9-K52 …
-  … DA0 rungs A,B,C …
-  RST M8423
-  … M510→Y outputs …
-
-Optional: put DA0 rungs A-C immediately after RS2 receive if M8423 is late in program.
-
-4) Telemetry pack (M600 OFF → 0x101) — then RS2 send
------------------------------------------------------
-  M8000 ── NC M600 ── MOV D8030 D610
-  M8000 ── NC M600 ── … AD1 → D611 (your DEMUL/INT path)
-  M8000 ── NC M600 ── MOV D200 D612
-  M8000 ── NC M600 ── MOV D8050 D613      ; DA0 → CAN bytes 6-7
-
-  M8000 ── NO M600 ── MOV D200 D14        ; 0x103 path
-  M8000 ── NO M600 ── … BMOV D14 D610 K4
-
-  M8000 ── RS2 D610 K8 D800 K8 K2         ; single RS2 (no second RS2 elsewhere)
-
-D8050 is the analog output setpoint register (0–4000 = 0–5 V). Hardware follows D8050.
-
-5) RK3588 HMI (already in repo)
--------------------------------
-  PLC_DA0_CAN_ID=0x104
-  Slider 0-4000 → D8050 → CAN 0x102 bytes [35, 00, lo, hi, …]
-  Monitor reads 0x101 bytes 6-7 as D8050 → display 0-4000
-
-6) Verify
----------
-  candump can0,104:7FF -n 1 & cansend can0 104#35D0070000000000
-  GX: D8442=260, M8423 pulse, D800=53, D801=208, D802=7, D8050=2000, D613=2000
-  candump can0,101:7FF -n 3  → … last two bytes D0 07
-
-ALTERNATE: single RX ID 0x102 only (if 0x104 breaks digital I/O)
-----------------------------------------------------------------
-  Keep MOV K258 D8442, send DA0 on 0x102: cansend can0 102#35D007…
-  Replace H104 with H102 in rungs A-C.
-  HMI: PLC_DA0_CAN_ID=0x102
+Verify
+------
+  Suction → D8050=2000 → D8051=2000 → 0x101 … D0 07
+  HMI LADDER DA0 and LADDER DA1 both show 2000

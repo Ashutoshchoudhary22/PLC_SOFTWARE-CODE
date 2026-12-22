@@ -5,7 +5,8 @@ ID 0x101 — temperature + D200 count + DA0:
 
   Bytes 0–1 : AD0 as int16 LE, °C * 10   (249 → 24.9 °C)
   Bytes 2–3 : AD1 as int16 LE, °C * 10
-  Bytes 4–5 : D200 uint16 LE
+  Bytes 4–5 : D612 — ladder MOV D200 D612 then MOV D8051 D612 (last wins);
+              HMI: 33 → D200 count; other 0–4000 → DA1 feedback
   Bytes 6–7 : DA0 uint16 LE (D8050, PLC 0–4000 → UI 0–4000)
 
   Until the PLC ladder is updated, a legacy 0x101 frame with two IEEE
@@ -15,7 +16,7 @@ ID 0x103 — D14 block (same 4 words the old RS2 D14 K4 sent):
 
   Bytes 0–1 : D14 uint16 LE
   Bytes 2–3 : D15 uint16 LE
-  Bytes 4–5 : D16 uint16 LE
+  Bytes 4–5 : D16 uint16 LE  (DA1 / D8051 after ladder MOV D8051 D16)
   Bytes 6–7 : D17 uint16 LE
 
 Verify:
@@ -58,11 +59,13 @@ _ad0_c: Optional[float] = None
 _ad1_c: Optional[float] = None
 _d200_count: Optional[int] = None
 _da0_raw: Optional[int] = None
+_da1_raw: Optional[int] = None
 _d14_words: List[int] = [0, 0, 0, 0]
 _ad0_valid = False
 _ad1_valid = False
 _d200_valid = False
 _da0_valid = False
+_da1_valid = False
 _d14_valid = False
 _last_rx_mono: float = 0.0
 _last_101_rx_mono: float = 0.0
@@ -245,13 +248,14 @@ def decode_plc_103_payload(data: List[int]) -> Tuple[int, int, int, int]:
 
 
 def _mark_stale_if_needed_unlocked() -> None:
-    global _ad0_valid, _ad1_valid, _d200_valid, _da0_valid, _d14_valid
+    global _ad0_valid, _ad1_valid, _d200_valid, _da0_valid, _da1_valid, _d14_valid
     now = time.monotonic()
     if _last_101_rx_mono > 0 and now - _last_101_rx_mono > _STALE_AFTER_SEC:
         _ad0_valid = False
         _ad1_valid = False
         _d200_valid = False
         _da0_valid = False
+        _da1_valid = False
     if _last_103_rx_mono > 0 and now - _last_103_rx_mono > _STALE_AFTER_SEC:
         _d14_valid = False
 
@@ -264,6 +268,7 @@ def get_snapshot() -> Dict[str, object]:
             "ad1_c": _ad1_c,
             "d200_count": _d200_count,
             "da0_raw": _da0_raw,
+            "da1_raw": _da1_raw,
             "d14": _d14_words[0],
             "d15": _d14_words[1],
             "d16": _d14_words[2],
@@ -272,6 +277,7 @@ def get_snapshot() -> Dict[str, object]:
             "ad1_valid": _ad1_valid,
             "d200_valid": _d200_valid,
             "da0_valid": _da0_valid,
+            "da1_valid": _da1_valid,
             "d14_valid": _d14_valid,
             "last_raw": list(_last_raw),
             "last_d14_raw": list(_last_d14_raw),
@@ -291,9 +297,18 @@ def handle_can_frame(data: List[int], can_id: Optional[int] = None) -> Dict[str,
     return _handle_101_frame(data)
 
 
+def _d612_is_d200_count(value: int) -> bool:
+    """D200 on this machine is 33; any other 0–4000 on D612 is DA1 (D8051)."""
+    try:
+        pin = int(os.environ.get("PLC_D200_ON_101", "33"), 0)
+    except ValueError:
+        pin = 33
+    return int(value) == pin
+
+
 def _handle_101_frame(data: List[int]) -> Dict[str, object]:
-    global _ad0_c, _ad1_c, _d200_count, _da0_raw
-    global _ad0_valid, _ad1_valid, _d200_valid, _da0_valid
+    global _ad0_c, _ad1_c, _d200_count, _da0_raw, _da1_raw
+    global _ad0_valid, _ad1_valid, _d200_valid, _da0_valid, _da1_valid
     global _last_rx_mono, _last_101_rx_mono, _last_raw
     global _last_notify_mono, _last_print_mono
 
@@ -320,9 +335,19 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
             _ad1_valid = True
             changed = True
         if d200 is not None:
-            _d200_count = int(d200)
-            _d200_valid = True
-            changed = True
+            v612 = int(d200)
+            if _d612_is_d200_count(v612):
+                _d200_count = v612
+                _d200_valid = True
+                changed = True
+            elif 0 <= v612 <= _DA0_RAW_MAX:
+                _da1_raw = v612
+                _da1_valid = True
+                changed = True
+            else:
+                _d200_count = v612
+                _d200_valid = True
+                changed = True
         if da0 is not None:
             _da0_raw = int(da0)
             _da0_valid = True
@@ -355,8 +380,16 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
     if t1 is not None:
         log["ad1_display"] = f"{t1:.2f} °C"
     if d200 is not None:
-        log["d200_count"] = d200
-        log["d200_display"] = str(d200)
+        v612 = int(d200)
+        if _d612_is_d200_count(v612):
+            log["d200_count"] = v612
+            log["d200_display"] = str(v612)
+        elif 0 <= v612 <= _DA0_RAW_MAX:
+            log["da1_raw"] = v612
+            log["da1_display"] = _da0_format(v612)
+        else:
+            log["d200_count"] = v612
+            log["d200_display"] = str(v612)
     if da0 is not None:
         log["da0_raw"] = da0
         log["da0_display"] = _da0_format(da0)
@@ -370,7 +403,13 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
         if t1 is not None:
             parts.append(f"AD1={t1:.2f}°C")
         if d200 is not None:
-            parts.append(f"D200={d200}")
+            v612 = int(d200)
+            if _d612_is_d200_count(v612):
+                parts.append(f"D200={v612}")
+            elif 0 <= v612 <= _DA0_RAW_MAX:
+                parts.append(f"DA1={v612}")
+            else:
+                parts.append(f"D200={v612}")
         if da0 is not None:
             parts.append(f"DA0={da0}")
         log["name"] = "PLC analog " + " ".join(parts)
@@ -379,7 +418,7 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
 
 
 def _handle_d14_frame(data: List[int]) -> Dict[str, object]:
-    global _d14_words, _d14_valid
+    global _d14_words, _d14_valid, _da1_raw, _da1_valid
     global _last_rx_mono, _last_103_rx_mono, _last_d14_raw
     global _last_notify_mono, _last_print_mono
 
@@ -394,9 +433,14 @@ def _handle_d14_frame(data: List[int]) -> Dict[str, object]:
         }
 
     d14, d15, d16, d17 = decode_103_payload(list(raw8))
+    # D16 is DA1 only after MOV D8051 D16; skip D200 copies (D14==D16==33).
+    da1_ok = 0 <= int(d16) <= _DA0_RAW_MAX and int(d16) != int(d14)
     with _lock:
         _d14_words = [d14, d15, d16, d17]
         _d14_valid = True
+        if da1_ok:
+            _da1_raw = int(d16)
+            _da1_valid = True
         _last_d14_raw = [int(b) & 0xFF for b in raw8]
         now_rx = time.monotonic()
         _last_rx_mono = now_rx
@@ -407,14 +451,14 @@ def _handle_d14_frame(data: List[int]) -> Dict[str, object]:
         _last_print_mono = now
         print(
             f"[PLC RX] id={hex(PLC_D14_CAN_ID)} D14={d14} D15={d15} D16={d16} D17={d17} "
-            f"raw={[b for b in raw8]}"
+            f"DA1={d16} raw={[b for b in raw8]}"
         )
 
     if (now - _last_notify_mono) >= _NOTIFY_MIN_SEC:
         _last_notify_mono = now
         _notify()
 
-    return {
+    log: Dict[str, object] = {
         "type": "plc_d14",
         "direction": "rx",
         "d14": d14,
@@ -424,6 +468,11 @@ def _handle_d14_frame(data: List[int]) -> Dict[str, object]:
         "name": f"PLC D14 D14={d14} D15={d15} D16={d16} D17={d17}",
         "value": d14,
     }
+    if da1_ok:
+        log["da1_raw"] = int(d16)
+        log["da1_display"] = _da0_format(int(d16))
+        log["name"] = f"PLC D14 D14={d14} D15={d15} D16={d16} D17={d17} DA1={d16}"
+    return log
 
 
 def ad0_display_text(can_ready: bool) -> str:
@@ -465,6 +514,28 @@ def da0_display_text(can_ready: bool) -> str:
         _mark_stale_if_needed_unlocked()
         if _da0_valid and _da0_raw is not None:
             return _da0_format(_da0_raw)
+    if not can_ready:
+        return "CAN disconnected"
+    return "Waiting for PLC data"
+
+
+def _da1_mirrors_da0() -> bool:
+    return os.environ.get("PLC_DA1_MIRROR_DA0", "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def da1_display_text(can_ready: bool) -> str:
+    """When PLC_DA1_MIRROR_DA0=1 (default), DA1 UI shows same 0x101 feedback as DA0."""
+    if _da1_mirrors_da0():
+        return da0_display_text(can_ready)
+    with _lock:
+        _mark_stale_if_needed_unlocked()
+        if _da1_valid and _da1_raw is not None:
+            return _da0_format(_da1_raw)
     if not can_ready:
         return "CAN disconnected"
     return "Waiting for PLC data"

@@ -1254,3 +1254,16 @@ def set_plc_suction_da0_ui(ui: int, *, force: bool = False) -> bool:
     except Exception as exc:
         print(f"[PLC] suction DA0 UI error: {exc}")
         return False
+
+
+def set_plc_da1_ui(ui: int, *, force: bool = False) -> bool:
+    """Operations DA1 slider 0–4000 → PLC D8051 on CAN 0x102 (ladder must apply K54)."""
+    try:
+        from hardware.coolmay_plc import plc_da1_enabled, send_plc_da1_from_ui
+
+        if not plc_da1_enabled():
+            return False
+        return send_plc_da1_from_ui(int(ui), force=force)
+    except Exception as exc:
+        print(f"[PLC] DA1 UI error: {exc}")
+        return False
