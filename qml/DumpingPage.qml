@@ -18,25 +18,33 @@ Rectangle {
     property string dumpUpButtonColor: machineBridge.getCommandButtonColor(0x04)
     property string dumpDownButtonColor: machineBridge.getCommandButtonColor(0x05)
     
+    function _applyDumpGpioColor(cmd, color) {
+        var on = (color === "green")
+        var off = (color === "default" || color === "red")
+        if (cmd === 0x06) {
+            page.gateOpenButtonColor = color
+            if (on) page.gateOpenState = true
+            else if (off) page.gateOpenState = false
+        } else if (cmd === 0x07) {
+            page.gateCloseButtonColor = color
+            if (on) page.gateCloseState = true
+            else if (off) page.gateCloseState = false
+        } else if (cmd === 0x04) {
+            page.dumpUpButtonColor = color
+            if (on) page.dumpUpState = true
+            else if (off) page.dumpUpState = false
+        } else if (cmd === 0x05) {
+            page.dumpDownButtonColor = color
+            if (on) page.dumpDownState = true
+            else if (off) page.dumpDownState = false
+        }
+    }
+
     Connections {
         target: machineBridge
-        
-        onCanMessageLogChanged: {
-            // Refresh all GPIO states when any new status arrives
-            page.gateOpenState = machineBridge.getGpioState(0x06)
-            page.gateCloseState = machineBridge.getGpioState(0x07)
-            page.dumpUpState = machineBridge.getGpioState(0x04)
-            page.dumpDownState = machineBridge.getGpioState(0x05)
-        }
-        
+
         onCommandButtonColorChanged: {
-            var cmd = arguments[0]
-            var color = arguments[1]
-            console.log("DumpingPage QML color signal received cmd:", cmd, "color:", color)
-            if (cmd === 0x06) page.gateOpenButtonColor = color
-            else if (cmd === 0x07) page.gateCloseButtonColor = color
-            else if (cmd === 0x04) page.dumpUpButtonColor = color
-            else if (cmd === 0x05) page.dumpDownButtonColor = color
+            _applyDumpGpioColor(arguments[0], arguments[1])
         }
     }
     

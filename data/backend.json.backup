@@ -1,5 +1,5 @@
 {
-  "backendBaseUrl": "https://hmi.dynacleanindustries.com",
+  "backendBaseUrl": "https://monitor.dynacleanindustries.com",
   "canRequireResponse": true,
   "cameraAutoSave": true
 }

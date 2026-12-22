@@ -91,6 +91,14 @@ Rectangle {
         return ""
     }
 
+    function rearUpActive() {
+        return page.rearUpOn || page.rearUpButtonColor === "green"
+    }
+
+    function rearDownActive() {
+        return page.rearDownOn || page.rearDownButtonColor === "green"
+    }
+
     function controlBg(c, active, pressed, enabled) {
         var oc = overrideColor(c)
         if (oc !== "") return oc
@@ -1350,7 +1358,7 @@ Rectangle {
                                         return
                                     page.rearBrushGuard = true
                                     rearBrushGuardTimer.restart()
-                                    if (!page.rearUpOn) {
+                                    if (!page.rearUpActive()) {
                                         page.rearUpOn = true
                                         page.rearDownOn = false
                                         machineBridge.rearBrushUp()
@@ -1397,7 +1405,7 @@ Rectangle {
                                         return
                                     page.rearBrushGuard = true
                                     rearBrushGuardTimer.restart()
-                                    if (!page.rearDownOn) {
+                                    if (!page.rearDownActive()) {
                                         page.rearDownOn = true
                                         page.rearUpOn = false
                                         machineBridge.rearBrushDown()

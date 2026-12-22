@@ -9,6 +9,11 @@ Rectangle {
     
     property var currentDistance: 0
     property var messageLog: []
+    property string plcAd0Temperature: "Waiting for PLC data"
+    property string plcAd1Temperature: "Waiting for PLC data"
+    property string plcD200Count: "Waiting for PLC data"
+    property string plcDa0Value: "Waiting for PLC data"
+    property string plcD14Data: "Waiting for PLC data"
 
     function formatCanId(id) {
         var n = Number(id)
@@ -45,6 +50,8 @@ Rectangle {
             if (row.direction === "ui") return "PLC-UI"
             return "PLC"
         }
+        if (row.type === "plc_analog") return "TEMP"
+        if (row.type === "plc_d14") return "D14"
         return String(row.type).toUpperCase()
     }
 
@@ -64,6 +71,10 @@ Rectangle {
                 pline += " (ERROR: " + perr + ")"
             return pline
         }
+        if (row.type === "plc_analog")
+            return idStr + " → " + (row.name || "PLC analog") + " " + formatDataBytes(row.data)
+        if (row.type === "plc_d14")
+            return idStr + " → " + (row.name || "PLC D14") + " " + formatDataBytes(row.data)
         if (row.type === "gpio" || row.cmd !== undefined) {
             var st = !!row.state
             var line = idStr + " → " + (row.name || "Unknown") + " (" + (row.pin || "???") + ") " + (st ? "ON" : "OFF")
@@ -77,8 +88,19 @@ Rectangle {
         return idStr + " → " + formatDataBytes(row.data)
     }
     
+    function refreshPlcTemperatures() {
+        if (typeof machineBridge === "undefined")
+            return
+        plcAd0Temperature = machineBridge.getPlcAd0TemperatureDisplay()
+        plcAd1Temperature = machineBridge.getPlcAd1TemperatureDisplay()
+        plcD200Count = machineBridge.getPlcD200CountDisplay()
+        plcDa0Value = machineBridge.getPlcDa0Display()
+        plcD14Data = machineBridge.getPlcD14Display()
+    }
+
     function refreshData() {
         currentDistance = machineBridge.getCurrentDistance()
+        refreshPlcTemperatures()
         var raw = machineBridge.getCanMessageLog()
         var reversed = []
         for (var i = raw.length - 1; i >= 0; i--)
@@ -95,11 +117,13 @@ Rectangle {
         target: machineBridge
         onDistanceChanged: refreshData()
         onCanMessageLogChanged: refreshData()
+        onPlcAnalogTelemetryChanged: refreshPlcTemperatures()
+        onPlcCanStatusChanged: refreshPlcTemperatures()
     }
     
     Timer {
         id: autoRefreshTimer
-        interval: 500
+        interval: 1000
         repeat: true
         onTriggered: refreshData()
     }
@@ -219,6 +243,171 @@ Rectangle {
                         font.bold: true
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
+        }
+
+        // PLC analog telemetry (CAN 0x101) + D14 block (CAN 0x103)
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 248
+            color: root.bgCard
+            border.color: root.border
+            border.width: 1
+            radius: 4
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 16
+                spacing: 10
+
+                Text {
+                    text: "PLC Analog Temperature Monitoring"
+                    color: root.textDim
+                    font.pixelSize: 16
+                    font.bold: true
+                    Layout.alignment: Qt.AlignLeft
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 16
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "AD0 Temperature"
+                            color: root.textDim
+                            font.pixelSize: 14
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52
+                            color: "#0a1a2a"
+                            border.color: hmi32MonitorRoot.plcAd0Temperature.indexOf("°C") >= 0
+                                     ? root.accentGreen : root.borderHover
+                            border.width: 2
+                            radius: 4
+                            Text {
+                                anchors.centerIn: parent
+                                text: hmi32MonitorRoot.plcAd0Temperature
+                                color: hmi32MonitorRoot.plcAd0Temperature === "CAN disconnected" ? root.errorRed
+                                       : (hmi32MonitorRoot.plcAd0Temperature.indexOf("°C") >= 0 ? root.iconColor : root.textDim)
+                                font.pixelSize: 22
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "AD1 Temperature"
+                            color: root.textDim
+                            font.pixelSize: 14
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52
+                            color: "#0a1a2a"
+                            border.color: hmi32MonitorRoot.plcAd1Temperature.indexOf("°C") >= 0
+                                     ? root.accentGreen : root.borderHover
+                            border.width: 2
+                            radius: 4
+                            Text {
+                                anchors.centerIn: parent
+                                text: hmi32MonitorRoot.plcAd1Temperature
+                                color: hmi32MonitorRoot.plcAd1Temperature === "CAN disconnected" ? root.errorRed
+                                       : (hmi32MonitorRoot.plcAd1Temperature.indexOf("°C") >= 0 ? root.iconColor : root.textDim)
+                                font.pixelSize: 22
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "D200 Count"
+                            color: root.textDim
+                            font.pixelSize: 14
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52
+                            color: "#0a1a2a"
+                            border.color: /^\d+$/.test(hmi32MonitorRoot.plcD200Count)
+                                     ? root.accentGreen : root.borderHover
+                            border.width: 2
+                            radius: 4
+                            Text {
+                                anchors.centerIn: parent
+                                text: hmi32MonitorRoot.plcD200Count
+                                color: hmi32MonitorRoot.plcD200Count === "CAN disconnected" ? root.errorRed
+                                       : (/^\d+$/.test(hmi32MonitorRoot.plcD200Count) ? root.iconColor : root.textDim)
+                                font.pixelSize: 22
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "DA0 Output (0-5 V)"
+                            color: root.textDim
+                            font.pixelSize: 14
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52
+                            color: "#0a1a2a"
+                            border.color: hmi32MonitorRoot.plcDa0Value.indexOf("V") >= 0
+                                     ? root.accentGreen : root.borderHover
+                            border.width: 2
+                            radius: 4
+                            Text {
+                                anchors.centerIn: parent
+                                text: hmi32MonitorRoot.plcDa0Value
+                                color: hmi32MonitorRoot.plcDa0Value === "CAN disconnected" ? root.errorRed
+                                       : (hmi32MonitorRoot.plcDa0Value.indexOf("V") >= 0 ? root.iconColor : root.textDim)
+                                font.pixelSize: 20
+                                font.bold: true
+                            }
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Text {
+                        text: "D14  D15  D16  D17   (CAN 0x103)"
+                        color: root.textDim
+                        font.pixelSize: 14
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 52
+                        color: "#0a1a2a"
+                        border.color: hmi32MonitorRoot.plcD14Data.indexOf("Waiting") < 0
+                                 && hmi32MonitorRoot.plcD14Data !== "CAN disconnected"
+                                 ? root.accentGreen : root.borderHover
+                        border.width: 2
+                        radius: 4
+                        Text {
+                            anchors.centerIn: parent
+                            text: hmi32MonitorRoot.plcD14Data
+                            color: hmi32MonitorRoot.plcD14Data === "CAN disconnected" ? root.errorRed
+                                   : (hmi32MonitorRoot.plcD14Data.indexOf("Waiting") >= 0 ? root.textDim : root.iconColor)
+                            font.pixelSize: 22
+                            font.bold: true
+                        }
                     }
                 }
             }

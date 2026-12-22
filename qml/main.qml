@@ -39,6 +39,13 @@ ApplicationWindow {
 
     property int nextErrorPopupId: 0
 
+    /** Kept in memory so Operations / Functions / Dumping switch instantly (no Loader reload). */
+    readonly property var pinnedPageNames: [
+        "FollowUpPage",
+        "SweeperControlsPage",
+        "DumpingPage"
+    ]
+
     readonly property var pageSources: ({
         "FollowUpPage": "FollowUpPage.qml",
         "SweeperControlsPage": "SweeperControlsPage.qml",
@@ -400,10 +407,41 @@ ApplicationWindow {
             }
 
             Loader {
+                id: followUpLoader
+                anchors.fill: parent
+                active: true
+                asynchronous: true
+                source: pageSources["FollowUpPage"]
+                visible: appController.currentPage === "FollowUpPage"
+                z: visible ? 2 : 0
+            }
+
+            Loader {
+                id: sweeperLoader
+                anchors.fill: parent
+                active: true
+                asynchronous: true
+                source: pageSources["SweeperControlsPage"]
+                visible: appController.currentPage === "SweeperControlsPage"
+                z: visible ? 2 : 0
+            }
+
+            Loader {
+                id: dumpingLoader
+                anchors.fill: parent
+                active: true
+                asynchronous: true
+                source: pageSources["DumpingPage"]
+                visible: appController.currentPage === "DumpingPage"
+                z: visible ? 2 : 0
+            }
+
+            Loader {
                 id: pageLoader
                 anchors.fill: parent
                 asynchronous: true
-                active: appController.currentPage !== "CameraPage"
+                readonly property bool isPinned: pinnedPageNames.indexOf(appController.currentPage) >= 0
+                active: appController.currentPage !== "CameraPage" && !isPinned
                 source: active ? pageSources[appController.currentPage] : ""
                 z: 2
 

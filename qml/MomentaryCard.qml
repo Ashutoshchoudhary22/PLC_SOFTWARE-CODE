@@ -29,7 +29,7 @@ Rectangle {
     // Debounce timer
     Timer {
         id: eventDebounceTimer
-        interval: 150 // 150ms debounce
+        interval: 50
         onTriggered: card.acceptEvents = true
     }
 

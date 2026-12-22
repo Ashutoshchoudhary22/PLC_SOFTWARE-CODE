@@ -5,6 +5,7 @@ Uses a message queue to handle rapid sends without overwhelming the bus.
 Receives distance (0x201) and GPIO status (0x202) messages from STM32.
 """
 
+import os
 import sys
 import threading
 import queue
@@ -28,23 +29,48 @@ except ImportError:
 from app.config import can_require_response, show_error
 
 CAN_INTERFACE = "can0"
+_CAN_SENDER_BUILD = "2025-12-19-plc-rx4"
+print(f"[PLC RX] can_sender build {_CAN_SENDER_BUILD}")
+
+
+def _can_verbose() -> bool:
+    return os.environ.get("CAN_VERBOSE", "0").strip().lower() in ("1", "true", "yes", "on")
 CAN_ID = 0x200
 CAN_ID_DISTANCE = 0x201
 CAN_ID_GPIO_STATUS = 0x202
 CAN_ID_A25_SENSOR = 0x203
 CAN_ID_SUCTION_ANALOG = 0x204
 CAN_ID_PA0_ANALOG = 0x205
+try:
+    from hardware.plc_telemetry import PLC_D14_CAN_ID, PLC_TELEMETRY_CAN_ID
+except ImportError:
+    PLC_TELEMETRY_CAN_ID = 0x101
+    PLC_D14_CAN_ID = 0x103
 _RECV_CAN_IDS = (
     CAN_ID_DISTANCE,
     CAN_ID_GPIO_STATUS,
     CAN_ID_A25_SENSOR,
     CAN_ID_SUCTION_ANALOG,
     CAN_ID_PA0_ANALOG,
+    PLC_TELEMETRY_CAN_ID,
+    PLC_D14_CAN_ID,
 )
-_RECV_CAN_FILTERS = [
-    {"can_id": can_id, "can_mask": 0x7FF, "extended": False}
-    for can_id in _RECV_CAN_IDS
-]
+def _build_recv_can_filters():
+    if os.environ.get("CAN_RECV_FILTERED", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        return [
+            {"can_id": can_id, "can_mask": 0x7FF, "extended": False}
+            for can_id in _RECV_CAN_IDS
+        ]
+    # No kernel filters — receive all frames; filter IDs in Python (0x101 / 0x103 PLC).
+    return None
+
+
+_RECV_CAN_FILTERS = _build_recv_can_filters()
 COMMAND_NAMES = {
     0x01: "VACUUM RELAY",     # PA7
     0x02: "JET SPRAY",        # PC5
@@ -127,6 +153,7 @@ STM32_PIN = {
 _bus_send = None
 _bus_recv = None
 _bus_lock = threading.Lock()
+_bus_io_lock = threading.Lock()  # serializes bus.send only (never hold during recv)
 _msg_queue = queue.Queue()
 _worker_thread = None
 _worker_running = False
@@ -152,6 +179,10 @@ _gpio_status_callbacks = []
 _send_success_callbacks = []
 _send_fail_callbacks = []
 _recv_bus_none_last_log = 0.0
+_recv_poll_none_last_log = 0.0
+_recv_heartbeat_last_log = 0.0
+_recv_extended_skip_last_log = 0.0
+_last_plc_ui_log_mono = 0.0
 _suction_adc_callbacks = []
 _pa0_adc_callbacks = []
 _a25_callbacks = []
@@ -340,10 +371,10 @@ def register_message_log_callback(callback):
 
 
 def is_can_bus_ready() -> bool:
-    """True when socketcan send + receive paths are open (real hardware)."""
+    """True when the shared CAN socket is already open. Does not open or reset can0."""
     if not _CAN_AVAILABLE:
         return False
-    return _get_send_bus() is not None and _get_recv_bus() is not None
+    return _bus_send is not None or _bus_recv is not None
 
 
 def _notify_send_fail(cmd: int, reason: str) -> None:
@@ -494,8 +525,12 @@ def _reset_bus():
     """Reset the CAN bus on errors."""
     global _bus_send, _bus_recv
     with _bus_lock:
-        for bus in (_bus_send, _bus_recv):
-            if bus is not None:
+        with _bus_io_lock:
+            seen = set()
+            for bus in (_bus_send, _bus_recv):
+                if bus is None or id(bus) in seen:
+                    continue
+                seen.add(id(bus))
                 try:
                     bus.shutdown()
                 except Exception:
@@ -519,8 +554,26 @@ def _bring_up_can_if_needed() -> None:
         print(f"[DEBUG] CAN link bring-up skipped: {exc}")
 
 
+def _pad_can_payload(data) -> list:
+    out = [int(b) & 0xFF for b in (data or [])]
+    while len(out) < 8:
+        out.append(0)
+    return out[:8]
+
+
+def _dispatch_plc_telemetry_frame(data_bytes: list, can_id: int) -> dict:
+    from hardware.plc_telemetry import handle_can_frame
+
+    payload = _pad_can_payload(data_bytes)
+    return handle_can_frame(payload, can_id)
+
+
 def _open_can_bus(label: str, can_filters=None):
     print(f"[DEBUG] Trying to open CAN bus {CAN_INTERFACE} ({label})")
+    filt = _build_recv_can_filters() if label in ("shared", "recv") else can_filters
+    if label in ("shared", "recv"):
+        print(f"[DEBUG] CAN recv kernel filters: {filt!r}")
+        can_filters = filt
     kwargs = {
         "channel": CAN_INTERFACE,
         "interface": "socketcan",
@@ -529,6 +582,14 @@ def _open_can_bus(label: str, can_filters=None):
     if can_filters is not None:
         kwargs["can_filters"] = can_filters
     bus = _can.interface.Bus(**kwargs)
+    try:
+        import socket
+
+        sock = getattr(bus, "socket", None) or getattr(bus, "_socket", None)
+        if sock is not None:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
+    except Exception as exc:
+        print(f"[DEBUG] CAN SO_RCVBUF set skipped: {exc}")
     print(f"[DEBUG] CAN: bus opened on {CAN_INTERFACE} ({label})")
     return bus
 
@@ -544,29 +605,19 @@ def _get_send_bus():
             return _bus_send
         _bring_up_can_if_needed()
         try:
-            _bus_send = _open_can_bus("send")
+            # Single socket for TX+RX (second socket on can0 may not receive on some boards).
+            _bus_send = _open_can_bus("shared")
+            _bus_recv = _bus_send
         except Exception as e:
             _handle_bus_open_error(e)
             _bus_send = None
+            _bus_recv = None
     return _bus_send
 
 
 def _get_recv_bus():
-    global _bus_recv
-    if not _CAN_AVAILABLE:
-        return None
-    if _bus_recv is not None:
-        return _bus_recv
-    with _bus_lock:
-        if _bus_recv is not None:
-            return _bus_recv
-        _bring_up_can_if_needed()
-        try:
-            _bus_recv = _open_can_bus("recv", can_filters=_RECV_CAN_FILTERS)
-        except Exception as e:
-            _handle_bus_open_error(e)
-            _bus_recv = None
-    return _bus_recv
+    """Receive on the same Bus instance as send — avoids starving RX on a second socket."""
+    return _get_send_bus()
 
 
 def _handle_bus_open_error(e: Exception) -> None:
@@ -599,6 +650,14 @@ def _can_receiver():
     global _a25_has_valid_data
     global _a25_status
     global _a25_debug_info
+    global _bus_send, _bus_recv
+    global _last_plc_ui_log_mono
+
+    # Per-thread locals (avoids UnboundLocalError vs module-level rate-limit globals)
+    last_bus_none_log = 0.0
+    last_poll_none_log = 0.0
+    last_heartbeat_log = 0.0
+    last_extended_skip_log = 0.0
 
     print("[DEBUG] Starting CAN receiver thread")
     print(
@@ -607,50 +666,104 @@ def _can_receiver():
         f"gpio_status={hex(CAN_ID_GPIO_STATUS)}, "
         f"a25_sensor={hex(CAN_ID_A25_SENSOR)}, "
         f"suction_analog={hex(CAN_ID_SUCTION_ANALOG)}, "
-        f"pa0_analog={hex(CAN_ID_PA0_ANALOG)}"
+        f"pa0_analog={hex(CAN_ID_PA0_ANALOG)}, "
+        f"plc_telemetry={hex(PLC_TELEMETRY_CAN_ID)}, "
+        f"plc_d14={hex(PLC_D14_CAN_ID)}"
     )
 
     msg_count = 0
+    print(f"[PLC RX] receiver thread enter tid={threading.get_ident()} (rate-limit locals OK)")
 
     while _receiver_running:
         try:
             bus = _get_recv_bus()
 
             if bus is None:
-                global _recv_bus_none_last_log
                 now = time.monotonic()
-                if now - _recv_bus_none_last_log >= 5.0:
-                    print("[DEBUG] CAN recv bus is None, waiting for can0...")
-                    _recv_bus_none_last_log = now
+                if now - last_bus_none_log >= 5.0:
+                    print("[PLC RX] can bus handle is None (can0 not open)")
+                    last_bus_none_log = now
                 time.sleep(0.5)
                 continue
 
-            msg = bus.recv(timeout=0.1)
+            now = time.monotonic()
+            if now - last_heartbeat_log >= 30.0:
+                same = _bus_send is _bus_recv
+                print(
+                    f"[PLC RX] heartbeat _receiver_running={_receiver_running} "
+                    f"bus_open={bus is not None} shared_send_recv={same}"
+                )
+                last_heartbeat_log = now
+
+            try:
+                msg = bus.recv(timeout=0.1)
+            except Exception as recv_exc:
+                print(f"[PLC RX] bus.recv() exception: {recv_exc}")
+                import traceback
+
+                traceback.print_exc()
+                raise
 
             if msg is None:
+                if _can_verbose() and now - last_poll_none_log >= 30.0:
+                    print("[PLC RX] bus.recv timeout (no frame in poll window)")
+                    last_poll_none_log = now
                 continue
 
+            arb_raw = int(msg.arbitration_id)
+            std_id = arb_raw & 0x7FF
+            is_ext = bool(getattr(msg, "is_extended_id", False))
+            dlc = int(getattr(msg, "dlc", len(msg.data)))
+            data_bytes = list(msg.data)
+            if std_id in (int(PLC_TELEMETRY_CAN_ID), int(PLC_D14_CAN_ID)):
+                if dlc > len(data_bytes):
+                    data_bytes.extend([0] * (dlc - len(data_bytes)))
+                plc_meta = _dispatch_plc_telemetry_frame(data_bytes, std_id)
+                msg_count += 1
+                # High-rate PLC telemetry must not flood the CAN log / QML (freezes RK3588 UI).
+                now_log = time.monotonic()
+                if now_log - _last_plc_ui_log_mono >= 1.0:
+                    _last_plc_ui_log_mono = now_log
+                    print(
+                        f"[PLC RX] frame received id=0x{std_id:03X} "
+                        f"dlc={dlc} len={len(data_bytes)} data={_pad_can_payload(data_bytes)}"
+                    )
+                    log_entry = {
+                        "timestamp": _get_timestamp_ms(),
+                        "arbitration_id": std_id,
+                        "data": _pad_can_payload(data_bytes),
+                    }
+                    log_entry.update(plc_meta)
+                    _push_message_log(log_entry)
+                continue
+
+            if _can_verbose() and msg_count < 5:
+                print(
+                    f"[PLC RX] bus.recv got id_raw=0x{arb_raw:X} std=0x{std_id:03X} "
+                    f"extended={is_ext} dlc={dlc} data={data_bytes}"
+                )
+
+            if is_ext:
+                if now - last_extended_skip_log >= 15.0:
+                    print(f"[PLC RX] skip extended frame id_raw=0x{arb_raw:X}")
+                    last_extended_skip_log = now
+                continue
+
+            arb_id = std_id
             msg_count += 1
             timestamp = _get_timestamp_ms()
 
-            print(
-                f"[DEBUG] Received CAN message #{msg_count}: "
-                f"ID={hex(msg.arbitration_id)}, data={list(msg.data)}"
-            )
-
             log_entry = {
                 "timestamp": timestamp,
-                "arbitration_id": msg.arbitration_id,
-                "data": list(msg.data)
+                "arbitration_id": arb_id,
+                "data": data_bytes,
             }
 
-            if msg.arbitration_id == CAN_ID_DISTANCE and len(msg.data) >= 2:
-                _distance_cm = (msg.data[0] << 8) | msg.data[1]
+            if arb_id == CAN_ID_DISTANCE and len(data_bytes) >= 2:
+                _distance_cm = (data_bytes[0] << 8) | data_bytes[1]
 
                 log_entry["type"] = "distance"
                 log_entry["value"] = _distance_cm
-
-                print(f"[DEBUG]  → This is a DISTANCE message: {_distance_cm} cm")
 
                 for callback in _distance_callbacks:
                     try:
@@ -658,9 +771,9 @@ def _can_receiver():
                     except Exception as e:
                         print(f"[DEBUG] Distance callback error: {e}")
 
-            elif msg.arbitration_id == CAN_ID_GPIO_STATUS and len(msg.data) >= 2:
-                cmd = msg.data[0]
-                state = msg.data[1]
+            elif arb_id == CAN_ID_GPIO_STATUS and len(data_bytes) >= 2:
+                cmd = data_bytes[0]
+                state = data_bytes[1]
 
                 if 0x31 <= cmd <= 0x40 and _gpio_status.get(cmd) == state:
                     continue
@@ -674,30 +787,24 @@ def _can_receiver():
                 log_entry["pin"] = STM32_PIN.get(cmd, "???")
                 log_entry["direction"] = "rx"
 
-                print(
-                    f"[DEBUG]  → This is a GPIO message: "
-                    f"{log_entry['name']} ({log_entry['pin']}) "
-                    f"{'ON' if state else 'OFF'}"
-                )
-
                 for callback in _gpio_status_callbacks:
                     try:
                         callback(cmd, state)
                     except Exception as e:
                         print(f"[DEBUG] GPIO status callback error: {e}")
 
-            elif msg.arbitration_id == CAN_ID_A25_SENSOR and len(msg.data) >= 8:
+            elif arb_id == CAN_ID_A25_SENSOR and len(data_bytes) >= 8:
                 with _data_lock:
-                    byte0 = msg.data[0]
-                    byte1 = msg.data[1]
-                    byte2 = msg.data[2]
-                    byte3 = msg.data[3]
+                    byte0 = data_bytes[0]
+                    byte1 = data_bytes[1]
+                    byte2 = data_bytes[2]
+                    byte3 = data_bytes[3]
 
                     calculated_checksum = (byte0 + byte1 + byte2) & 0xFF
 
                     if byte0 == 0xFF and calculated_checksum == byte3:
-                        _a25_raw_data = list(msg.data)
-                        _a25_last_valid_raw_data = list(msg.data)
+                        _a25_raw_data = list(data_bytes)
+                        _a25_last_valid_raw_data = list(data_bytes)
                         _a25_distance = (byte1 << 8) | byte2
                         _a25_has_valid_data = True
                         _a25_status = "Valid data"
@@ -727,9 +834,7 @@ def _can_receiver():
                     else:
                         _a25_debug_info = f"Invalid ignored: {_a25_invalid_count}"
 
-                    print(f"[DEBUG] A25: {_a25_debug_info}")
-
-                log_entry["raw_data"] = list(msg.data)
+                log_entry["raw_data"] = list(data_bytes)
                 log_entry["status"] = _a25_status
 
                 for callback in _a25_callbacks:
@@ -738,16 +843,11 @@ def _can_receiver():
                     except Exception as e:
                         print(f"[DEBUG] A25 callback error: {e}")
 
-            elif msg.arbitration_id == CAN_ID_SUCTION_ANALOG and len(msg.data) >= 2:
-                _suction_adc = (msg.data[0] << 8) | msg.data[1]
+            elif arb_id == CAN_ID_SUCTION_ANALOG and len(data_bytes) >= 2:
+                _suction_adc = (data_bytes[0] << 8) | data_bytes[1]
 
                 log_entry["type"] = "suction_analog"
                 log_entry["value"] = _suction_adc
-
-                print(
-                    f"[DEBUG]  → This is a SUCTION ANALOG message: "
-                    f"{_suction_adc} (0-4095)"
-                )
 
                 for callback in _suction_adc_callbacks:
                     try:
@@ -755,16 +855,11 @@ def _can_receiver():
                     except Exception as e:
                         print(f"[DEBUG] Suction ADC callback error: {e}")
 
-            elif msg.arbitration_id == CAN_ID_PA0_ANALOG and len(msg.data) >= 2:
-                _pa0_adc = (msg.data[0] << 8) | msg.data[1]
+            elif arb_id == CAN_ID_PA0_ANALOG and len(data_bytes) >= 2:
+                _pa0_adc = (data_bytes[0] << 8) | data_bytes[1]
 
                 log_entry["type"] = "pa0_analog"
                 log_entry["value"] = _pa0_adc
-
-                print(
-                    f"[DEBUG]  → This is a PA0 ANALOG message: "
-                    f"{_pa0_adc} (0-4095)"
-                )
 
                 for callback in _pa0_adc_callbacks:
                     try:
@@ -772,16 +867,13 @@ def _can_receiver():
                     except Exception as e:
                         print(f"[DEBUG] PA0 ADC callback error: {e}")
 
-            else:
-                print(
-                    f"[DEBUG]  → Ignoring CAN message with ID: "
-                    f"{hex(msg.arbitration_id)}"
-                )
-
             _push_message_log(log_entry)
 
         except _can.CanError as e:
-            print(f"[DEBUG] CAN receiver error: {e}")
+            print(f"[PLC RX] CAN receiver CanError: {e}")
+            import traceback
+
+            traceback.print_exc()
             _reset_bus()
             time.sleep(0.5)
 
@@ -790,6 +882,8 @@ def _can_receiver():
             import traceback
             traceback.print_exc()
             time.sleep(0.1)
+
+    print("[PLC RX] receiver thread exit (_receiver_running=False)")
 
 def _send_raw_frame_on_bus(arbitration_id: int, data_bytes: list, *, retries: int = 3) -> tuple:
     """Send one raw frame on the shared send bus. Returns (success, error_text)."""
@@ -808,7 +902,7 @@ def _send_raw_frame_on_bus(arbitration_id: int, data_bytes: list, *, retries: in
     )
     for attempt in range(retries):
         try:
-            with _bus_lock:
+            with _bus_io_lock:
                 bus.send(msg)
             return True, ""
         except _can.CanError as e:
@@ -919,7 +1013,7 @@ def _can_worker():
             retry_count = 3
             for attempt in range(retry_count):
                 try:
-                    with _bus_lock:
+                    with _bus_io_lock:
                         bus.send(msg)
                     success = True
                     break
@@ -967,35 +1061,52 @@ def _can_worker():
         except Exception as e:
             print(f"[DEBUG] CAN worker error: {e}")
         finally:
-            # Small delay to prevent buffer overflow
-            time.sleep(0.05)  # Increased delay from 20ms to 50ms
+            # Yield when backlog exists; longer pause only when idle (buffer protection).
+            if _msg_queue.empty():
+                time.sleep(0.02)
+            else:
+                time.sleep(0.002)
             try:
                 _msg_queue.task_done()
             except Exception:
                 pass
 
 
+def stop_can_monitor() -> None:
+    """Stop CAN worker threads and close sockets (HMI shutdown)."""
+    global _worker_running, _receiver_running
+    _worker_running = False
+    _receiver_running = False
+    reset_can_hardware()
+
+
 def start_can_monitor():
     """Start the CAN receiver thread automatically (even if no messages are being sent)."""
     print("[DEBUG] start_can_monitor() called")
+    # Re-open sockets so recv filters match current code after deploy.
+    reset_can_hardware()
     _start_worker()
 
 
 def _start_worker():
     """Start the CAN worker and receiver threads if they're not already running."""
     global _worker_thread, _worker_running, _receiver_thread, _receiver_running
-    
+
+    _worker_running = True
+    _receiver_running = True
+
     # Start sender worker
     if _worker_thread is None or not _worker_thread.is_alive():
-        _worker_running = True
         _worker_thread = threading.Thread(target=_can_worker, daemon=True)
         _worker_thread.start()
-    
-    # Start receiver worker
+
+    # Start receiver worker (restart if thread exited after stop_can_monitor)
     if _receiver_thread is None or not _receiver_thread.is_alive():
-        _receiver_running = True
         _receiver_thread = threading.Thread(target=_can_receiver, daemon=True)
         _receiver_thread.start()
+        print("[DEBUG] CAN receiver thread started")
+    else:
+        print("[DEBUG] CAN receiver thread already running")
 
 
 def can_send(cmd: int, state: int, force: bool = False) -> bool:

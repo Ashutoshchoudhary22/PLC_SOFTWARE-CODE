@@ -1,9 +1,9 @@
 #!/bin/bash
-# Pi: point HMI at production (https://hmi.dynacleanindustries.com)
+# Pi: point HMI at production (https://monitor.dynacleanindustries.com)
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CFG="$ROOT/data/backend.json"
-URL="${1:-https://hmi.dynacleanindustries.com}"
+URL="${1:-https://monitor.dynacleanindustries.com}"
 URL="${URL%/}"
 
 mkdir -p "$ROOT/data"

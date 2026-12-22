@@ -26,6 +26,11 @@ from app.mdvr_video_item import MdvrVideoItem
 apply_backend_json_runtime_env()
 os.environ.setdefault("PLC_MIRROR_HMI32", "1")
 os.environ.setdefault("CAN_BITRATE", "250000")
+os.environ.setdefault("PLC_TELEMETRY_CAN_ID", "0x101")
+os.environ.setdefault("PLC_D14_CAN_ID", "0x103")
+os.environ.setdefault("PLC_TELEM_LAYOUT", "101")
+os.environ.setdefault("PLC_TELEM_DECODE", "auto")
+os.environ.setdefault("PLC_TELEM_INT32_DIVISOR", "1")
 
 _hmi_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 _gst_wrapper = os.path.join(_hmi_root, "..", "video-capture-code", "gst-plugin-scanner-wrapper.sh")
@@ -260,6 +265,12 @@ def run():
 
     def _on_quit():
         machine_bridge._cancel_all_command_timeouts()
+        try:
+            from hardware.can_sender import stop_can_monitor
+
+            stop_can_monitor()
+        except Exception as exc:
+            print(f"[CAN] shutdown: {exc}")
 
     app.aboutToQuit.connect(_on_quit)
 

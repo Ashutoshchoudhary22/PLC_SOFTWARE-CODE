@@ -75,6 +75,15 @@ from hardware.coolmay_plc import (
     plc_can_interface_ready,
     register_plc_tx_result_callback,
 )
+from hardware.plc_telemetry import (
+    ad0_display_text,
+    ad1_display_text,
+    da0_display_text,
+    d14_display_text,
+    d200_display_text,
+    get_snapshot as get_plc_telemetry_snapshot,
+    register_plc_telemetry_callback,
+)
 from hardware.plc_output_map import row_for_y
 
 try:
@@ -178,6 +187,56 @@ COLOR_BLUE = "blue"
 COLOR_GREEN = "green"
 COLOR_RED = "red"
 
+# Primary CAN cmd/state to show pending UI as soon as the HMI button is pressed (before machine queue).
+_MACHINE_CAN_UI_ARM = {
+    "litter_picker_on": (0x10, 1),
+    "litter_picker_off": (0x10, 0),
+    "suction_on": (0x01, 1),
+    "suction_off": (0x01, 0),
+    "jet_on": (0x02, 1),
+    "jet_off": (0x02, 0),
+    "spray_on": (0x03, 1),
+    "spray_off": (0x03, 0),
+    "filter_clean_phase_purge": (0x12, 1),
+    "filter_clean_phase_motor": (0x14, 1),
+    "filter_clean_phase_user_stopped": (0x13, 1),
+    "filter_clean_phase_finish": (0x13, 0),
+    "auto_sweeping_on": (0x11, 1),
+    "auto_sweeping_off": (0x11, 0),
+    "dump_up_on": (0x04, 1),
+    "dump_up_off": (0x04, 0),
+    "dump_down_on": (0x05, 1),
+    "dump_down_off": (0x05, 0),
+    "gate_open_on": (0x06, 1),
+    "gate_open_off": (0x06, 0),
+    "gate_close_on": (0x07, 1),
+    "gate_close_off": (0x07, 0),
+    "brush_down": (0x0F, 1),
+    "brush_up": (0x0E, 1),
+    "brush_down_off": (0x0F, 0),
+    "brush_up_off": (0x0E, 0),
+    "rear_brush_down": (0x0D, 1),
+    "rear_brush_up": (0x0C, 1),
+    "rear_brush_down_off": (0x0D, 0),
+    "rear_brush_up_off": (0x0C, 0),
+    "brush_left_left_on": (0x08, 1),
+    "brush_left_left_off": (0x08, 0),
+    "brush_left_right_on": (0x09, 1),
+    "brush_left_right_off": (0x09, 0),
+    "brush_right_left_on": (0x0A, 1),
+    "brush_right_left_off": (0x0A, 0),
+    "brush_right_right_on": (0x0B, 1),
+    "brush_right_right_off": (0x0B, 0),
+}
+
+# Rear/front brush UP vs DOWN — only one ON in UI and on bus.
+UP_DOWN_EXCLUSIVE = {
+    0x0C: 0x0D,
+    0x0D: 0x0C,
+    0x0E: 0x0F,
+    0x0F: 0x0E,
+}
+
 
 class MachineBridge(QObject):
     """Machine control + data for QML (machineBridge). Slots must live in class body for PyQt5."""
@@ -207,6 +266,7 @@ class MachineBridge(QObject):
     machineInfoApiFinished = pyqtSignal(str, str)  # (operation: submit|update, result)
     emergencyActiveChanged = pyqtSignal()
     plcCanStatusChanged = pyqtSignal()
+    plcAnalogTelemetryChanged = pyqtSignal()
     plcTxStatusChanged = pyqtSignal(str)  # y_id
     plcCommandResult = pyqtSignal(str, bool, str, bool)  # y_id, turn_on, message, success
 
@@ -216,6 +276,7 @@ class MachineBridge(QObject):
     _suctionAdcReceivedOnMain = pyqtSignal(int)  # New internal signal
     _pa0AdcReceivedOnMain = pyqtSignal(int)  # PA0 internal signal
     _plcResultOnMain = pyqtSignal(str, bool, str, bool)
+    _plcTelemetryOnMain = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -251,12 +312,21 @@ class MachineBridge(QObject):
             Qt.QueuedConnection,
         )
         self._plcResultOnMain.connect(self._on_plc_command_result_main, Qt.QueuedConnection)
+        self._plcTelemetryOnMain.connect(
+            self._emit_plc_analog_telemetry,
+            Qt.QueuedConnection,
+        )
 
         self._plc_can_connected = plc_can_interface_ready()
         register_plc_tx_result_callback(self._on_plc_tx_result_threadsafe)
+        register_plc_telemetry_callback(self._on_plc_telemetry_threadsafe)
         self._plc_can_timer = QTimer(self)
         self._plc_can_timer.timeout.connect(self._poll_plc_can_status)
         self._plc_can_timer.start(1500)
+        self._plc_snap_cache = None
+        self._plc_ui_timer = QTimer(self)
+        self._plc_ui_timer.timeout.connect(self._poll_plc_analog_ui)
+        self._plc_ui_timer.start(400)
 
         # Set up callbacks from machine_logic
         set_sweeping_forced_off_ui(lambda: self._emit_in_main_thread(self.sweepingForcedOff))
@@ -451,6 +521,25 @@ class MachineBridge(QObject):
                 self._button_colors[cmd] = color
                 self.commandButtonColorChanged.emit(cmd, color)
 
+    def _force_up_down_partner_off_ui(self, cmd: int) -> None:
+        """When UP/DOWN goes ON, clear the opposite button (rear/front brushes)."""
+        partner = UP_DOWN_EXCLUSIVE.get(int(cmd) & 0xFF)
+        if partner is None:
+            return
+        pname = COMMAND_NAMES.get(partner, f"CMD 0x{partner:02X}")
+        print(
+            f"[DEBUG] UP/DOWN exclusive: 0x{int(cmd) & 0xFF:02X} ON -> "
+            f"partner {pname} UI OFF"
+        )
+        self.set_button_color(partner, COLOR_DEFAULT)
+        self._pending_commands[partner] = None
+        self._pending_bus_sent[partner] = False
+        timer = self._timeout_timers.get(partner)
+        if timer:
+            timer.stop()
+            self._timeout_timers[partner] = None
+        self._note_trusted_ui(partner, 0)
+
     @staticmethod
     def _color_for_gpio_state(state: int) -> str:
         return COLOR_GREEN if int(state) == 1 else COLOR_DEFAULT
@@ -589,18 +678,21 @@ class MachineBridge(QObject):
     def send_can_command_with_ui_feedback(self, cmd: int, state: int):
         """
         Arm pending UI state before CAN is sent.
-        Blocks when called from a worker thread so 0x202 replies are not missed.
+        When the UI was already armed on button click, skip a second main-thread round-trip.
         """
         if QThread.currentThread() == self.thread():
             self._arm_command_ui_feedback(cmd, state)
-        else:
-            QMetaObject.invokeMethod(
-                self,
-                "_arm_command_ui_feedback",
-                Qt.BlockingQueuedConnection,
-                Q_ARG(int, cmd),
-                Q_ARG(int, state),
-            )
+            return
+        pending = self._pending_commands.get(cmd)
+        if pending is not None and int(pending) == int(state):
+            return
+        QMetaObject.invokeMethod(
+            self,
+            "_arm_command_ui_feedback",
+            Qt.BlockingQueuedConnection,
+            Q_ARG(int, cmd),
+            Q_ARG(int, state),
+        )
 
     @pyqtSlot(int, int)
     def _arm_command_ui_feedback(self, cmd: int, state: int):
@@ -638,6 +730,8 @@ class MachineBridge(QObject):
         timeout_timer.start(3000)
 
         self._timeout_timers[cmd] = timeout_timer
+        if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
+            self._force_up_down_partner_off_ui(cmd)
         self._emit_socket_state_snapshot()
 
     def _on_can_send_success_threadsafe(self, cmd: int, state: int):
@@ -669,6 +763,8 @@ class MachineBridge(QObject):
             self._timeout_timers[cmd].stop()
             self._timeout_timers[cmd] = None
         self._note_trusted_ui(cmd, state)
+        if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
+            self._force_up_down_partner_off_ui(cmd)
         self._emit_socket_state_snapshot()
 
     @pyqtSlot(int, int)
@@ -716,6 +812,8 @@ class MachineBridge(QObject):
                     f"state={state} -> {self._color_for_gpio_state(state)}"
                 )
                 self._apply_bus_gpio_state(cmd, state)
+                if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
+                    self._force_up_down_partner_off_ui(cmd)
             else:
                 print(
                     f"[DEBUG] CAN 0x202 received cmd=0x{cmd:02X} ({cmd_name}) "
@@ -757,6 +855,8 @@ class MachineBridge(QObject):
                 else:
                     print(f"[DEBUG] CAN 0x202 received auto-on cmd=0x{cmd:02X} -> GREEN")
                 self._apply_bus_gpio_state(cmd, state)
+                if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
+                    self._force_up_down_partner_off_ui(cmd)
             else:
                 print(f"[DEBUG] Periodic status ignored for UI color: cmd=0x{cmd:02X}, state={state}")
 
@@ -860,7 +960,16 @@ class MachineBridge(QObject):
         run_background(label, fn)
 
     def _machine(self, attr: str):
-        self._run_machine(attr, getattr(self.machine, attr))
+        if is_emergency_active():
+            self.commandErrorOccurred.emit(
+                "Emergency active — release emergency to operate.",
+                "warning",
+            )
+            return
+        arm = _MACHINE_CAN_UI_ARM.get(attr)
+        if arm is not None:
+            self._arm_command_ui_feedback(arm[0], arm[1])
+        run_machine_background(attr, getattr(self.machine, attr))
 
     def _run_machine(self, label: str, fn):
         if is_emergency_active():
@@ -1300,10 +1409,69 @@ class MachineBridge(QObject):
         if ready != self._plc_can_connected:
             self._plc_can_connected = ready
             self.plcCanStatusChanged.emit()
+            self.plcAnalogTelemetryChanged.emit()
+
+    def _on_plc_telemetry_threadsafe(self):
+        self._plcTelemetryOnMain.emit()
+
+    def _emit_plc_analog_telemetry(self):
+        self.plcAnalogTelemetryChanged.emit()
+
+    def _poll_plc_analog_ui(self):
+        snap = get_plc_telemetry_snapshot()
+        key = (
+            snap.get("ad0_valid"),
+            snap.get("ad0_c"),
+            snap.get("ad1_valid"),
+            snap.get("ad1_c"),
+            snap.get("d200_valid"),
+            snap.get("d200_count"),
+            snap.get("da0_valid"),
+            snap.get("da0_raw"),
+            snap.get("d14_valid"),
+            snap.get("d14"),
+            snap.get("d15"),
+            snap.get("d16"),
+            snap.get("d17"),
+        )
+        if key != self._plc_snap_cache:
+            self._plc_snap_cache = key
+            if (
+                snap.get("ad0_valid")
+                or snap.get("ad1_valid")
+                or                 snap.get("d200_valid")
+                or snap.get("da0_valid")
+                or snap.get("d14_valid")
+            ):
+                self.plcAnalogTelemetryChanged.emit()
 
     @pyqtSlot(result=bool)
     def isPlcCanConnected(self):
         return bool(self._plc_can_connected)
+
+    def _plc_can_ready_for_analog(self) -> bool:
+        # Show telemetry when either bus is open or PLC CAN was seen up recently.
+        return bool(is_can_bus_ready() or self._plc_can_connected)
+
+    @pyqtSlot(result=str)
+    def getPlcAd0TemperatureDisplay(self):
+        return ad0_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcAd1TemperatureDisplay(self):
+        return ad1_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcD200CountDisplay(self):
+        return d200_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcDa0Display(self):
+        return da0_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcD14Display(self):
+        return d14_display_text(self._plc_can_ready_for_analog())
 
     @pyqtSlot(result="QVariantList")
     def getPlcDigitalOutputs(self):

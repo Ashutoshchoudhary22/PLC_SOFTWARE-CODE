@@ -48,7 +48,7 @@ Rectangle {
     // Debounce timer
     Timer {
         id: clickDebounceTimer
-        interval: 150 // 150ms debounce
+        interval: 50
         onTriggered: card.acceptClicks = true
     }
 

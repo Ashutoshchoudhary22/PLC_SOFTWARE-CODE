@@ -2,7 +2,7 @@
 Node/Mongo backend par data bhejne ke helpers (urllib — extra dependency nahi).
 Environment:
   BACKEND_BASE_URL — override
-  data/backend.json — { "backendBaseUrl": "https://hmi.dynacleanindustries.com" }
+  data/backend.json — { "backendBaseUrl": "https://monitor.dynacleanindustries.com" }
   Local dev example: "http://<pc-ip>:4002"
 """
 import json
