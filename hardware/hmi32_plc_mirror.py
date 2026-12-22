@@ -3,10 +3,12 @@
 import os
 from typing import Dict
 
+# HMI 0x0C = rear UP, but PLC Y002 OFF is also 0x0C (K12 RST M511).
+# Never mirror 0x0C/0x0D — machine_logic sends Y002/Y003 on/off bytes.
+_SKIP_MIRROR_CMDS = {0x0C, 0x0D}
+
 HMI32_CMD_TO_PLC_Y: Dict[int, str] = {
     0x0F: "Y001",
-    0x0C: "Y002",
-    0x0D: "Y003",
     0x08: "Y004",
     0x09: "Y005",
     0x0A: "Y006",
@@ -35,7 +37,10 @@ def plc_mirror_enabled() -> bool:
 def mirror_hmi32_can_to_plc(cmd: int, state: int) -> bool:
     if not plc_mirror_enabled():
         return False
-    y_id = HMI32_CMD_TO_PLC_Y.get(int(cmd) & 0xFF)
+    cmd_b = int(cmd) & 0xFF
+    if cmd_b in _SKIP_MIRROR_CMDS:
+        return False
+    y_id = HMI32_CMD_TO_PLC_Y.get(cmd_b)
     if not y_id:
         return False
     try:

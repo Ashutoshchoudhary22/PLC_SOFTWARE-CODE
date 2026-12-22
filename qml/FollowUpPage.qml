@@ -45,6 +45,15 @@ Rectangle {
     property bool frontUpGreenLocked: false
     property bool canUseExtractRetract: true
 
+    // PLC DA0 feedback (0–4000) from ladder via CAN 0x101 — not the slider echo
+    property string plcDa0LadderValue: "—"
+
+    function refreshPlcDa0FromLadder() {
+        if (typeof machineBridge === "undefined")
+            return
+        plcDa0LadderValue = machineBridge.getPlcDa0Display()
+    }
+
     // Button colors - SAME machineBridge mapping
     property string leftExtractButtonColor: machineBridge.getCommandButtonColor(0x08)
     property string leftRetractButtonColor: machineBridge.getCommandButtonColor(0x09)
@@ -157,13 +166,11 @@ Rectangle {
             else if (cmd === 0x0F) page.frontDownButtonColor = color
             else if (cmd === 0x0B) page.rightRetractButtonColor = color
             else if (cmd === 0x0A) page.rightExtractButtonColor = color
-            else if (cmd === 0x0C) {
+                            else if (cmd === 0x0C) {
                 page.rearUpButtonColor = color
-                page.rearUpOn = (color === "green")
             }
             else if (cmd === 0x0D) {
                 page.rearDownButtonColor = color
-                page.rearDownOn = (color === "green")
             }
         }
     }
@@ -180,6 +187,7 @@ Rectangle {
         
         refreshA25Data()
         a25RefreshTimer.start()
+        refreshPlcDa0FromLadder()
 
         console.log("FollowUpPage loaded. ASSETS PATH =", appController.assetsPath)
     }
@@ -187,11 +195,12 @@ Rectangle {
     Connections {
         target: machineBridge
         onA25Changed: refreshA25Data()
+        onPlcAnalogTelemetryChanged: page.refreshPlcDa0FromLadder()
     }
     
     Timer {
         id: rearBrushGuardTimer
-        interval: 450
+        interval: 800
         repeat: false
         onTriggered: page.rearBrushGuard = false
     }
@@ -1000,7 +1009,7 @@ Rectangle {
                         Item { Layout.fillWidth: true }
 
                         Text {
-                            text: "PA4  ·  DAC"
+                            text: "PLC DA0  ·  CAN"
                             color: textDim
                             font.pixelSize: 11
                             font.bold: true
@@ -1041,6 +1050,23 @@ Rectangle {
                             }
                         }
 
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: "LADDER DA0 (0–4000)"
+                                color: amber
+                                font.pixelSize: 10
+                                font.bold: true
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: page.plcDa0LadderValue
+                                color: /^\d+$/.test(page.plcDa0LadderValue) ? cyan : textDim
+                                font.pixelSize: 14
+                                font.bold: true
+                            }
+                        }
+
                         Slider {
                             id: suctionSlider
                             from: 0
@@ -1050,22 +1076,26 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 46
 
-                            function sendSuctionSpeed() {
+                            function da0UiFromSlider() {
                                 var speed = Math.round(value)
-                                console.log("FollowUpPage suction slider raw:", speed)
+                                if (speed < 5)
+                                    return 0
+                                var ui = Math.round(speed * 40)
+                                return ui > 4000 ? 4000 : ui
+                            }
+
+                            function sendSuctionSpeed(forceSend) {
+                                var speed = Math.round(value)
+                                var da0Ui = da0UiFromSlider()
+                                console.log("FollowUpPage suction raw %:", speed, "→ PLC setpoint:", da0Ui)
+                                machineBridge.setPlcSuctionDa0(da0Ui, da0Ui === 0 || forceSend === true)
 
                                 if (speed >= 5) {
-                                    // UI 5% par board ko ON signal bhejna hai
-                                    // Board 50 se ON maanta hai, isliye UI 5 -> BOARD 50
                                     var boardSpeed = Math.round(50 + ((speed - 5) * 50 / 95))
-
                                     if (boardSpeed > 100) boardSpeed = 100
                                     if (boardSpeed < 50) boardSpeed = 50
-
-                                    console.log("UI suction:", speed, "BOARD signal:", boardSpeed)
                                     machineBridge.setSuctionSpeed(boardSpeed)
                                 } else {
-                                    console.log("UI suction below 5%, BOARD OFF")
                                     machineBridge.setSuctionSpeed(0)
                                 }
                             }
@@ -1089,7 +1119,7 @@ Rectangle {
 
                             onPressedChanged: {
                                 if (!pressed) {
-                                    sendSuctionSpeed()
+                                    sendSuctionSpeed(true)
                                 }
                             }
 
@@ -1358,7 +1388,7 @@ Rectangle {
                                         return
                                     page.rearBrushGuard = true
                                     rearBrushGuardTimer.restart()
-                                    if (!page.rearUpActive()) {
+                                    if (!page.rearUpOn) {
                                         page.rearUpOn = true
                                         page.rearDownOn = false
                                         machineBridge.rearBrushUp()

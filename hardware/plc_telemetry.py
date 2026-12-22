@@ -6,7 +6,7 @@ ID 0x101 — temperature + D200 count + DA0:
   Bytes 0–1 : AD0 as int16 LE, °C * 10   (249 → 24.9 °C)
   Bytes 2–3 : AD1 as int16 LE, °C * 10
   Bytes 4–5 : D200 uint16 LE
-  Bytes 6–7 : DA0 uint16 LE (D8050, PLC raw 0–4000 → UI scale 0–5000)
+  Bytes 6–7 : DA0 uint16 LE (D8050, PLC 0–4000 → UI 0–4000)
 
   Until the PLC ladder is updated, a legacy 0x101 frame with two IEEE
   float32 LE temperatures is still accepted (D200 stays invalid).
@@ -447,11 +447,11 @@ def ad1_display_text(can_ready: bool) -> str:
 
 
 _DA0_RAW_MAX = 4000
-_DA0_UI_MAX = 5000
+_DA0_UI_MAX = int(os.environ.get("PLC_DA0_UI_MAX", "4000"))
 
 
 def _da0_ui_from_raw(raw: int) -> int:
-    """Map PLC D8050 (0–4000) to Operations display scale 0–5000."""
+    """Map PLC D8050 (0–4000) to HMI scale 0–4000 (1:1)."""
     r = max(0, min(_DA0_RAW_MAX, int(raw)))
     return int(round(r * _DA0_UI_MAX / float(_DA0_RAW_MAX)))
 

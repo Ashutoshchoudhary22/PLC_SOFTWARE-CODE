@@ -1122,6 +1122,13 @@ class MachineBridge(QObject):
         print(f"[DEBUG] MachineBridge.setSuctionSpeed({percent})")
         self.machine.suction_set_speed(int(percent))
 
+    @pyqtSlot(int)
+    @pyqtSlot(int, bool)
+    def setPlcSuctionDa0(self, ui_value, force=False):
+        """Send slider setpoint to PLC; use getPlcDa0Display() for ladder feedback."""
+        print(f"[DEBUG] MachineBridge.setPlcSuctionDa0({ui_value}, force={force})")
+        self.machine.suction_set_da0_ui(int(ui_value), force=bool(force))
+
     @pyqtSlot()
     def suctionOff(self):
         self._machine("suction_off")

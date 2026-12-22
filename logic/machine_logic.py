@@ -7,7 +7,7 @@ import urllib.request
 from datetime import datetime
 import hardware.gpio_control as hw
 from hardware.relay_io_map import relay_log
-from hardware.can_sender import can_send, set_suction_speed
+from hardware.can_sender import can_send, set_plc_suction_da0_ui, set_suction_speed
 
 # Runtime tracking (shared across all Machine instances)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -179,18 +179,31 @@ def _plc_exclusive_outputs(*, litter_on: bool) -> None:
 
 
 def _plc_rear_brush_exclusive(*, up_on: bool) -> None:
-    """Y002 RB UP vs Y003 RB DOWN — only one PLC output on at a time."""
+    """Y002 RB UP vs Y003 RB DOWN — only one PLC output on at a time.
+
+    HMI rear-UP cmd is 0x0C; PLC Y002 OFF is also 0x0C (K12 RST M511).
+    UP ON must send 0x0B (K11 SET M511), never 0x0C.
+    """
     try:
         from hardware.coolmay_plc import send_plc_digital_output
 
         if up_on:
-            send_plc_digital_output("Y003", False)
-            send_plc_digital_output("Y002", True)
+            send_plc_digital_output("Y003", False)  # 0x0E RST M512
+            send_plc_digital_output("Y002", True)   # 0x0B SET M511
         else:
-            send_plc_digital_output("Y002", False)
-            send_plc_digital_output("Y003", True)
+            send_plc_digital_output("Y002", False)  # 0x0C RST M511
+            send_plc_digital_output("Y003", True)   # 0x0D SET M512
     except Exception as exc:
         print(f"[PLC] rear brush exclusive: {exc}")
+
+
+def _plc_rear_y(y_id: str, turn_on: bool) -> None:
+    try:
+        from hardware.coolmay_plc import send_plc_digital_output
+
+        send_plc_digital_output(y_id, turn_on)
+    except Exception as exc:
+        print(f"[PLC] {y_id} {'ON' if turn_on else 'OFF'}: {exc}")
 
 
 def set_sweeping_forced_off_ui(cb):
@@ -512,6 +525,7 @@ class Machine:
         except Exception as exc:
             print(f"[DEBUG] emergency_stop_all partial error: {exc}")
         try:
+            self.suction_set_da0_ui(0)
             self.suction_set_speed(0)
         except Exception:
             pass
@@ -594,6 +608,10 @@ class Machine:
 
     def force_zero_suction_pwm_hw(self):
         """Zero suction PWM state; force hardware suction off."""
+        try:
+            self.suction_set_da0_ui(0, force=True)
+        except Exception:
+            pass
         try:
             hw.SUCTION.off()
             su = hw.SUCTION
@@ -695,6 +713,7 @@ class Machine:
     def suction_off(self):
         global _pa0_fan_start_time, _suction_total_seconds, _daily_seconds
         # print(f"SUCTION OFF{relay_log('SUCTION')}")
+        self.suction_set_da0_ui(0, force=True)
         hw.SUCTION.off()
         _send_can(0x01, 0, force=True)
         if _pa0_fan_start_time is not None:
@@ -705,8 +724,12 @@ class Machine:
             _daily_seconds[today] = _daily_seconds.get(today, 0) + delta
         _save_runtime()
 
+    def suction_set_da0_ui(self, ui: int, *, force: bool = False) -> None:
+        """Slider 0–4000 → CAN 0x102 K53; DA0 on screen comes back via 0x101 telemetry."""
+        set_plc_suction_da0_ui(int(ui), force=force)
+
     def suction_set_speed(self, percent: int):
-        """Operations suction slider → PLC DA0 (D8050) on CAN 0x102; optional STM32 0x15."""
+        """Legacy 0–100 % command; STM32 0x15 if enabled. Prefer suction_set_da0_ui for PLC."""
         set_suction_speed(percent)
 
     # ===== JET =====
@@ -908,40 +931,38 @@ class Machine:
         _send_can(0x0E, 0)
         _front_up_state = False
 
-    # ===== BRUSH UP / DOWN (Rear) — OFF line first, then ON =====
+    # ===== BRUSH UP / DOWN (Rear) — PLC Y002/Y003 first, then STM32 0x200 =====
     def rear_brush_down(self):
         global _rear_up_state, _rear_down_state
-        # print(f"BRUSH UP OFF (Rear){relay_log('REAR_UP')}")
         hw.REAR_UP.off()
         _rear_up_state = False
+        _plc_rear_brush_exclusive(up_on=False)
         _send_can(0x0C, 0, force=True)
         hw.REAR_DOWN.on()
         _send_can(0x0D, 1)
-        _plc_rear_brush_exclusive(up_on=False)
         _rear_down_state = True
 
     def rear_brush_up(self):
         global _rear_up_state, _rear_down_state
-        # print(f"BRUSH DOWN OFF (Rear){relay_log('REAR_DOWN')}")
         hw.REAR_DOWN.off()
         _rear_down_state = False
+        _plc_rear_brush_exclusive(up_on=True)
         _send_can(0x0D, 0, force=True)
         hw.REAR_UP.on()
         _send_can(0x0C, 1)
-        _plc_rear_brush_exclusive(up_on=True)
         _rear_up_state = True
 
     def rear_brush_down_off(self):
         global _rear_down_state
-        # print(f"BRUSH DOWN OFF (Rear){relay_log('REAR_DOWN')}")
         hw.REAR_DOWN.off()
+        _plc_rear_y("Y003", False)
         _send_can(0x0D, 0, force=True)
         _rear_down_state = False
 
     def rear_brush_up_off(self):
         global _rear_up_state
-        # print(f"BRUSH UP OFF (Rear){relay_log('REAR_UP')}")
         hw.REAR_UP.off()
+        _plc_rear_y("Y002", False)
         _send_can(0x0C, 0, force=True)
         _rear_up_state = False
 

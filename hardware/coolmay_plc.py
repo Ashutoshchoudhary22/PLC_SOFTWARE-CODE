@@ -15,10 +15,12 @@ from hardware.plc_output_map import PLC_DIGITAL_OUTPUTS, command_byte_for, row_f
 from hardware.can_sender import enqueue_can_frame, is_can_bus_ready, _get_timestamp_ms, _push_message_log
 
 PLC_CAN_ID = 0x102
+PLC_DA0_CAN_ID = int(os.environ.get("PLC_DA0_CAN_ID", "0x102"), 0)
 PLC_DLC = 8
-# Suction / DA0 analog setpoint on byte 0; value uint16 LE in bytes 1–2 → D8050 (0–4000 = 0–5 V).
+# Suction / DA0: HMI UI 0–4000 = PLC D8050 0–4000 (0–5 V AO).
 PLC_DA0_SET_CMD = int(os.environ.get("PLC_DA0_SET_CMD", "53"), 0)  # 0x35 / K53
 PLC_DA0_RAW_MAX = 4000
+PLC_DA0_UI_MAX = int(os.environ.get("PLC_DA0_UI_MAX", "4000"))
 
 _last_da0_raw = -1
 _last_da0_tx = 0.0
@@ -95,22 +97,41 @@ def plc_suction_da0_enabled() -> bool:
     )
 
 
+def suction_ui_to_d8050(ui: int) -> int:
+    """Map Operations suction slider scale (0–PLC_DA0_UI_MAX) to D8050."""
+    u = max(0, min(PLC_DA0_UI_MAX, int(ui)))
+    if PLC_DA0_UI_MAX <= 0:
+        return 0
+    return int(round(u * PLC_DA0_RAW_MAX / float(PLC_DA0_UI_MAX)))
+
+
+def d8050_to_suction_ui(raw: int) -> int:
+    """Inverse map for display (matches plc_telemetry)."""
+    r = max(0, min(PLC_DA0_RAW_MAX, int(raw)))
+    if PLC_DA0_RAW_MAX <= 0:
+        return 0
+    return int(round(r * PLC_DA0_UI_MAX / float(PLC_DA0_RAW_MAX)))
+
+
 def suction_percent_to_d8050(percent: int) -> int:
-    """Map Operations suction command (0–100) to Coolmay DA0 counts."""
+    """Legacy 0–100 % → D8050 (STM32 path); prefer suction_ui_to_d8050 from Operations."""
     p = max(0, min(100, int(percent)))
-    return int(round(p * PLC_DA0_RAW_MAX / 100.0))
+    return suction_ui_to_d8050(int(round(p * PLC_DA0_UI_MAX / 100.0)))
 
 
 def send_plc_da0_raw(raw: int, *, force: bool = False) -> bool:
     """
-    Queue DA0 setpoint on CAN 0x102: [cmd, value_lo, value_hi, 0…].
-    PLC ladder: [= D800 K53] then combine D801/D802 → MOV D8050 (see project docs).
+    Queue DA0 setpoint on CAN PLC_DA0_CAN_ID (default 0x102).
+    Frame: byte0=K53, byte1=0, byte2-3=D8050 uint16 LE.
+    Coolmay packs CAN as 16-bit words, so this yields D800=53, D801=D8050.
     """
     global _last_da0_raw, _last_da0_tx
     if not plc_suction_da0_enabled():
         return False
 
     value = max(0, min(PLC_DA0_RAW_MAX, int(raw)))
+    if value == 0:
+        force = True
     now = time.monotonic()
     with _da0_lock:
         if not force and _last_da0_raw == value and (now - _last_da0_tx) < 0.2:
@@ -118,8 +139,8 @@ def send_plc_da0_raw(raw: int, *, force: bool = False) -> bool:
         if (
             not force
             and _last_da0_raw >= 0
-            and abs(value - _last_da0_raw) < 8
-            and (now - _last_da0_tx) < 0.12
+            and abs(value - _last_da0_raw) < 4
+            and (now - _last_da0_tx) < 0.06
         ):
             return True
         _last_da0_raw = value
@@ -128,7 +149,8 @@ def send_plc_da0_raw(raw: int, *, force: bool = False) -> bool:
     cmd_byte = int(PLC_DA0_SET_CMD) & 0xFF
     lo = value & 0xFF
     hi = (value >> 8) & 0xFF
-    payload = [cmd_byte, lo, hi] + [0] * (PLC_DLC - 3)
+    # Pad byte so D800=K53 (like digital K1=0x01 0x00), D801=full D8050 word.
+    payload = [cmd_byte, 0, lo, hi] + [0] * (PLC_DLC - 4)
 
     if not plc_can_interface_ready():
         try:
@@ -141,28 +163,36 @@ def send_plc_da0_raw(raw: int, *, force: bool = False) -> bool:
         print("[PLC] DA0 TX skipped — CAN bus not ready")
         return False
 
-    meta = {"kind": "da0", "raw": value, "cmd_byte": cmd_byte}
+    ui_scale = d8050_to_suction_ui(value)
     print(
-        f"[PLC] queue DA0 id=0x{PLC_CAN_ID:03X} raw={value} "
-        f"(~{value / 800.0:.2f} V) cmd=0x{cmd_byte:02X}"
+        f"[PLC] queue DA0 id=0x{int(PLC_DA0_CAN_ID):03X} D8050={value} ui={ui_scale} "
+        f"cmd=0x{cmd_byte:02X}"
     )
     entry = {
         "timestamp": _get_timestamp_ms(),
-        "arbitration_id": PLC_CAN_ID,
+        "arbitration_id": int(PLC_DA0_CAN_ID),
         "data": payload,
         "type": "plc",
         "direction": "ui",
-        "name": f"DA0 set {value} (~{value / 800.0:.2f} V)",
+        "name": f"DA0 set ui={ui_scale} (D8050={value})",
         "da0_raw": value,
+        "da0_ui": ui_scale,
         "cmd_byte": cmd_byte,
     }
     _push_message_log(entry)
 
-    return enqueue_can_frame(PLC_CAN_ID, payload)
+    return enqueue_can_frame(int(PLC_DA0_CAN_ID), payload)
+
+
+def send_plc_da0_from_suction_ui(ui: int, *, force: bool = False) -> bool:
+    ui_clamped = max(0, min(PLC_DA0_UI_MAX, int(ui)))
+    if ui_clamped == 0:
+        force = True
+    return send_plc_da0_raw(suction_ui_to_d8050(ui_clamped), force=force)
 
 
 def send_plc_da0_from_suction_percent(percent: int) -> bool:
-    return send_plc_da0_raw(suction_percent_to_d8050(percent))
+    return send_plc_da0_from_suction_ui(int(round(percent * PLC_DA0_UI_MAX / 100.0)))
 
 
 def _plc_log(

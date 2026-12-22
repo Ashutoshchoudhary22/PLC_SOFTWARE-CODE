@@ -359,7 +359,7 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 6
                         Text {
-                            text: "DA0 Output (0-5000)"
+                            text: "DA0 Output (0-4000)"
                             color: root.textDim
                             font.pixelSize: 14
                         }
