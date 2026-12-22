@@ -1228,6 +1228,23 @@ def set_suction_speed(percent: int) -> bool:
     
     # Clamp percent to 0-100
     clamped_percent = max(0, min(100, percent))
+    try:
+        from hardware.coolmay_plc import plc_suction_da0_enabled, send_plc_da0_from_suction_percent
+
+        if plc_suction_da0_enabled():
+            send_plc_da0_from_suction_percent(clamped_percent)
+    except Exception as exc:
+        print(f"[PLC] suction→DA0 error: {exc}")
+
+    stm32_suction = os.environ.get("STM32_SUCTION_SPEED", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    if not stm32_suction:
+        return True
+
     _start_worker()
     _msg_queue.put((0x15, clamped_percent))
     return True

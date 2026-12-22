@@ -6,7 +6,9 @@ Does not infer physical output state from successful transmission.
 
 from __future__ import annotations
 
+import os
 import threading
+import time
 from typing import Callable, Dict, List
 
 from hardware.plc_output_map import PLC_DIGITAL_OUTPUTS, command_byte_for, row_for_y, qml_output_rows
@@ -14,6 +16,13 @@ from hardware.can_sender import enqueue_can_frame, is_can_bus_ready, _get_timest
 
 PLC_CAN_ID = 0x102
 PLC_DLC = 8
+# Suction / DA0 analog setpoint on byte 0; value uint16 LE in bytes 1–2 → D8050 (0–4000 = 0–5 V).
+PLC_DA0_SET_CMD = int(os.environ.get("PLC_DA0_SET_CMD", "53"), 0)  # 0x35 / K53
+PLC_DA0_RAW_MAX = 4000
+
+_last_da0_raw = -1
+_last_da0_tx = 0.0
+_da0_lock = threading.Lock()
 
 # Per-output last TX metadata: idle | queued | sent | failed
 _tx_status: Dict[str, dict] = {}
@@ -75,6 +84,85 @@ def get_tx_status_text(y_id: str) -> str:
 
 def plc_can_interface_ready() -> bool:
     return is_can_bus_ready()
+
+
+def plc_suction_da0_enabled() -> bool:
+    return os.environ.get("PLC_SUCTION_DA0", "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def suction_percent_to_d8050(percent: int) -> int:
+    """Map Operations suction command (0–100) to Coolmay DA0 counts."""
+    p = max(0, min(100, int(percent)))
+    return int(round(p * PLC_DA0_RAW_MAX / 100.0))
+
+
+def send_plc_da0_raw(raw: int, *, force: bool = False) -> bool:
+    """
+    Queue DA0 setpoint on CAN 0x102: [cmd, value_lo, value_hi, 0…].
+    PLC ladder: [= D800 K53] then combine D801/D802 → MOV D8050 (see project docs).
+    """
+    global _last_da0_raw, _last_da0_tx
+    if not plc_suction_da0_enabled():
+        return False
+
+    value = max(0, min(PLC_DA0_RAW_MAX, int(raw)))
+    now = time.monotonic()
+    with _da0_lock:
+        if not force and _last_da0_raw == value and (now - _last_da0_tx) < 0.2:
+            return True
+        if (
+            not force
+            and _last_da0_raw >= 0
+            and abs(value - _last_da0_raw) < 8
+            and (now - _last_da0_tx) < 0.12
+        ):
+            return True
+        _last_da0_raw = value
+        _last_da0_tx = now
+
+    cmd_byte = int(PLC_DA0_SET_CMD) & 0xFF
+    lo = value & 0xFF
+    hi = (value >> 8) & 0xFF
+    payload = [cmd_byte, lo, hi] + [0] * (PLC_DLC - 3)
+
+    if not plc_can_interface_ready():
+        try:
+            from app.can_setup import ensure_can_link_up
+
+            ensure_can_link_up()
+        except Exception:
+            pass
+    if not plc_can_interface_ready():
+        print("[PLC] DA0 TX skipped — CAN bus not ready")
+        return False
+
+    meta = {"kind": "da0", "raw": value, "cmd_byte": cmd_byte}
+    print(
+        f"[PLC] queue DA0 id=0x{PLC_CAN_ID:03X} raw={value} "
+        f"(~{value / 800.0:.2f} V) cmd=0x{cmd_byte:02X}"
+    )
+    entry = {
+        "timestamp": _get_timestamp_ms(),
+        "arbitration_id": PLC_CAN_ID,
+        "data": payload,
+        "type": "plc",
+        "direction": "ui",
+        "name": f"DA0 set {value} (~{value / 800.0:.2f} V)",
+        "da0_raw": value,
+        "cmd_byte": cmd_byte,
+    }
+    _push_message_log(entry)
+
+    return enqueue_can_frame(PLC_CAN_ID, payload)
+
+
+def send_plc_da0_from_suction_percent(percent: int) -> bool:
+    return send_plc_da0_raw(suction_percent_to_d8050(percent))
 
 
 def _plc_log(

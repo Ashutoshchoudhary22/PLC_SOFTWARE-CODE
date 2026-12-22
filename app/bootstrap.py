@@ -25,6 +25,9 @@ from app.mdvr_video_item import MdvrVideoItem
 
 apply_backend_json_runtime_env()
 os.environ.setdefault("PLC_MIRROR_HMI32", "1")
+os.environ.setdefault("PLC_SUCTION_DA0", "1")
+os.environ.setdefault("PLC_DA0_SET_CMD", "0x35")
+os.environ.setdefault("STM32_SUCTION_SPEED", "0")
 os.environ.setdefault("CAN_BITRATE", "250000")
 os.environ.setdefault("PLC_TELEMETRY_CAN_ID", "0x101")
 os.environ.setdefault("PLC_D14_CAN_ID", "0x103")

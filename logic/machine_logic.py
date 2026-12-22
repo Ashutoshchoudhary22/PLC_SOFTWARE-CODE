@@ -706,7 +706,7 @@ class Machine:
         _save_runtime()
 
     def suction_set_speed(self, percent: int):
-        """Set suction speed (0-100%) via PA4 DAC."""
+        """Operations suction slider → PLC DA0 (D8050) on CAN 0x102; optional STM32 0x15."""
         set_suction_speed(percent)
 
     # ===== JET =====
