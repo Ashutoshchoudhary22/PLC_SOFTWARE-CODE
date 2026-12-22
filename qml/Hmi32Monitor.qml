@@ -359,7 +359,7 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 6
                         Text {
-                            text: "DA0 Output (0-5 V)"
+                            text: "DA0 Output (0-5000)"
                             color: root.textDim
                             font.pixelSize: 14
                         }
@@ -367,7 +367,7 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 52
                             color: "#0a1a2a"
-                            border.color: hmi32MonitorRoot.plcDa0Value.indexOf("V") >= 0
+                            border.color: /^\d+$/.test(hmi32MonitorRoot.plcDa0Value)
                                      ? root.accentGreen : root.borderHover
                             border.width: 2
                             radius: 4
@@ -375,8 +375,8 @@ Rectangle {
                                 anchors.centerIn: parent
                                 text: hmi32MonitorRoot.plcDa0Value
                                 color: hmi32MonitorRoot.plcDa0Value === "CAN disconnected" ? root.errorRed
-                                       : (hmi32MonitorRoot.plcDa0Value.indexOf("V") >= 0 ? root.iconColor : root.textDim)
-                                font.pixelSize: 20
+                                       : (/^\d+$/.test(hmi32MonitorRoot.plcDa0Value) ? root.iconColor : root.textDim)
+                                font.pixelSize: 22
                                 font.bold: true
                             }
                         }
