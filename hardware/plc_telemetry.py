@@ -1,12 +1,11 @@
 ﻿"""
 COOLMAY CX3G PLC telemetry on CAN (standard 11-bit, 8-byte DLC).
 
-ID 0x101 — temperature + D200 count + DA0:
+ID 0x105 default (env PLC_TELEMETRY_CAN_ID; was 0x101) — temperature + D200 count + DA0:
 
   Bytes 0–1 : AD0 as int16 LE, °C * 10   (249 → 24.9 °C)
   Bytes 2–3 : AD1 as int16 LE, °C * 10
-  Bytes 4–5 : D612 — ladder MOV D200 D612 then MOV D8051 D612 (last wins);
-              HMI: 33 → D200 count; other 0–4000 → DA1 feedback
+  Bytes 4–5 : D612 — ladder MOV D200 D612 (do not overwrite with D8051 if DA1 mirrors DA0)
   Bytes 6–7 : DA0 uint16 LE (D8050, PLC 0–4000 → UI 0–4000)
 
   Until the PLC ladder is updated, a legacy 0x101 frame with two IEEE
@@ -24,8 +23,10 @@ Verify:
   candump -t a can0,103:7FF
 
 Env:
-  PLC_TELEMETRY_CAN_ID=0x101
+  PLC_TELEMETRY_CAN_ID=0x105
   PLC_D14_CAN_ID=0x103
+  PLC_101_WORD3=d200 | da1   (default d200 when PLC_DA1_MIRROR_DA0=1)
+  PLC_D200_FROM_D14=1        (also take count from 0x103 D14 word)
   PLC_TELEM_DECODE=auto | float32_le | int32_le
   PLC_TELEM_INT32_DIVISOR=1
 """
@@ -39,6 +40,8 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from hardware.d200_rpm import invalidate_d200_rpm, on_d200_count
+
 def _parse_can_id(env_key: str, default: int) -> int:
     raw = os.environ.get(env_key, "").strip()
     if not raw:
@@ -49,7 +52,7 @@ def _parse_can_id(env_key: str, default: int) -> int:
         return default
 
 
-PLC_TELEMETRY_CAN_ID = _parse_can_id("PLC_TELEMETRY_CAN_ID", 0x101)
+PLC_TELEMETRY_CAN_ID = _parse_can_id("PLC_TELEMETRY_CAN_ID", 0x105)
 PLC_D14_CAN_ID = _parse_can_id("PLC_D14_CAN_ID", 0x103)
 _STALE_AFTER_SEC = float(os.environ.get("PLC_TELEM_STALE_SEC", "5.0"))
 _TEMP_X10_SCALE = 10.0
@@ -256,6 +259,7 @@ def _mark_stale_if_needed_unlocked() -> None:
         _d200_valid = False
         _da0_valid = False
         _da1_valid = False
+        invalidate_d200_rpm()
     if _last_103_rx_mono > 0 and now - _last_103_rx_mono > _STALE_AFTER_SEC:
         _d14_valid = False
 
@@ -297,13 +301,69 @@ def handle_can_frame(data: List[int], can_id: Optional[int] = None) -> Dict[str,
     return _handle_101_frame(data)
 
 
-def _d612_is_d200_count(value: int) -> bool:
-    """D200 on this machine is 33; any other 0–4000 on D612 is DA1 (D8051)."""
+def _da1_mirrors_da0() -> bool:
+    return os.environ.get("PLC_DA1_MIRROR_DA0", "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _101_bytes45_is_d200_count() -> bool:
+    """
+    0x101 payload word at bytes 4–5 (D612).
+    Default: D200 when DA1 is mirrored on bytes 6–7 (D8050 only).
+  Override: PLC_101_WORD3=d200 | da1
+    """
+    mode = os.environ.get("PLC_101_WORD3", "").strip().lower()
+    if mode in ("d200", "count", "d612"):
+        return True
+    if mode in ("da1", "d8051"):
+        return False
+    if _da1_mirrors_da0():
+        return True
+    return False
+
+
+def _legacy_d612_is_d200_count(value: int) -> bool:
+    """Old site hack: only value equal to PLC_D200_ON_101 (default 33) was treated as D200."""
     try:
         pin = int(os.environ.get("PLC_D200_ON_101", "33"), 0)
     except ValueError:
         pin = 33
-    return int(value) == pin
+    v = int(value)
+    return v == pin or v > _DA0_RAW_MAX
+
+
+def _d200_from_d14_enabled() -> bool:
+    return os.environ.get("PLC_D200_FROM_D14", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _apply_101_word3(v612: int) -> Tuple[bool, bool]:
+    """Update D200 and/or DA1 from 0x101 bytes 4–5. Returns (d200_changed, da1_changed)."""
+    v = int(v612)
+    d200_ch = False
+    da1_ch = False
+    global _d200_count, _d200_valid, _da1_raw, _da1_valid
+    if _101_bytes45_is_d200_count():
+        _d200_count = v
+        _d200_valid = True
+        d200_ch = True
+    elif _legacy_d612_is_d200_count(v):
+        _d200_count = v
+        _d200_valid = True
+        d200_ch = True
+    elif 0 <= v <= _DA0_RAW_MAX and not _da1_mirrors_da0():
+        _da1_raw = v
+        _da1_valid = True
+        da1_ch = True
+    return d200_ch, da1_ch
 
 
 def _handle_101_frame(data: List[int]) -> Dict[str, object]:
@@ -324,6 +384,7 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
 
     t0, t1, d200, da0 = decode_101_payload(list(raw8))
     changed = False
+    rpm_track_count: Optional[int] = None
     with _lock:
         _last_raw = [int(b) & 0xFF for b in raw8]
         if t0 is not None:
@@ -335,19 +396,11 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
             _ad1_valid = True
             changed = True
         if d200 is not None:
-            v612 = int(d200)
-            if _d612_is_d200_count(v612):
-                _d200_count = v612
-                _d200_valid = True
+            d200_ch, da1_ch = _apply_101_word3(int(d200))
+            if d200_ch or da1_ch:
                 changed = True
-            elif 0 <= v612 <= _DA0_RAW_MAX:
-                _da1_raw = v612
-                _da1_valid = True
-                changed = True
-            else:
-                _d200_count = v612
-                _d200_valid = True
-                changed = True
+            if _d200_valid and _d200_count is not None:
+                rpm_track_count = int(_d200_count)
         if da0 is not None:
             _da0_raw = int(da0)
             _da0_valid = True
@@ -356,6 +409,9 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
             now_rx = time.monotonic()
             _last_rx_mono = now_rx
             _last_101_rx_mono = now_rx
+
+    if rpm_track_count is not None:
+        on_d200_count(rpm_track_count)
 
     now = time.monotonic()
     if changed and (now - _last_print_mono) >= _PRINT_MIN_SEC:
@@ -381,10 +437,10 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
         log["ad1_display"] = f"{t1:.2f} °C"
     if d200 is not None:
         v612 = int(d200)
-        if _d612_is_d200_count(v612):
+        if _101_bytes45_is_d200_count() or _legacy_d612_is_d200_count(v612):
             log["d200_count"] = v612
             log["d200_display"] = str(v612)
-        elif 0 <= v612 <= _DA0_RAW_MAX:
+        elif 0 <= v612 <= _DA0_RAW_MAX and not _da1_mirrors_da0():
             log["da1_raw"] = v612
             log["da1_display"] = _da0_format(v612)
         else:
@@ -404,9 +460,9 @@ def _handle_101_frame(data: List[int]) -> Dict[str, object]:
             parts.append(f"AD1={t1:.2f}°C")
         if d200 is not None:
             v612 = int(d200)
-            if _d612_is_d200_count(v612):
+            if _101_bytes45_is_d200_count() or _legacy_d612_is_d200_count(v612):
                 parts.append(f"D200={v612}")
-            elif 0 <= v612 <= _DA0_RAW_MAX:
+            elif 0 <= v612 <= _DA0_RAW_MAX and not _da1_mirrors_da0():
                 parts.append(f"DA1={v612}")
             else:
                 parts.append(f"D200={v612}")
@@ -435,9 +491,17 @@ def _handle_d14_frame(data: List[int]) -> Dict[str, object]:
     d14, d15, d16, d17 = decode_103_payload(list(raw8))
     # D16 is DA1 only after MOV D8051 D16; skip D200 copies (D14==D16==33).
     da1_ok = 0 <= int(d16) <= _DA0_RAW_MAX and int(d16) != int(d14)
+    d200_ch = False
     with _lock:
         _d14_words = [d14, d15, d16, d17]
         _d14_valid = True
+        d200_notify_count: Optional[int] = None
+        if _d200_from_d14_enabled():
+            global _d200_count, _d200_valid
+            _d200_count = int(d14)
+            _d200_valid = True
+            d200_ch = True
+            d200_notify_count = int(d14)
         if da1_ok:
             _da1_raw = int(d16)
             _da1_valid = True
@@ -445,6 +509,9 @@ def _handle_d14_frame(data: List[int]) -> Dict[str, object]:
         now_rx = time.monotonic()
         _last_rx_mono = now_rx
         _last_103_rx_mono = now_rx
+
+    if d200_notify_count is not None:
+        on_d200_count(d200_notify_count)
 
     now = time.monotonic()
     if (now - _last_print_mono) >= _PRINT_MIN_SEC:
@@ -472,6 +539,9 @@ def _handle_d14_frame(data: List[int]) -> Dict[str, object]:
         log["da1_raw"] = int(d16)
         log["da1_display"] = _da0_format(int(d16))
         log["name"] = f"PLC D14 D14={d14} D15={d15} D16={d16} D17={d17} DA1={d16}"
+    if _d200_from_d14_enabled():
+        log["d200_count"] = int(d14)
+        log["d200_display"] = str(int(d14))
     return log
 
 
@@ -517,15 +587,6 @@ def da0_display_text(can_ready: bool) -> str:
     if not can_ready:
         return "CAN disconnected"
     return "Waiting for PLC data"
-
-
-def _da1_mirrors_da0() -> bool:
-    return os.environ.get("PLC_DA1_MIRROR_DA0", "1").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
 
 
 def da1_display_text(can_ready: bool) -> str:

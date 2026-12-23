@@ -44,8 +44,16 @@ Rectangle {
             var cmd = arguments[0]
             var color = arguments[1]
             console.log("SweeperControlsPage QML color signal received cmd:", cmd, "color:", color)
-            if (cmd === 0x10) page.litterButtonColor = color
-            else if (cmd === 0x11) page.sweepingButtonColor = color
+            if (cmd === 0x10) {
+                page.litterButtonColor = color
+                if (color === "green") page.litterState = true
+                else if (color === "default" || color === "red") page.litterState = false
+            }
+            else if (cmd === 0x11) {
+                page.sweepingButtonColor = color
+                if (color === "green") page.sweepingState = true
+                else if (color === "default" || color === "red") page.sweepingState = false
+            }
             else if (cmd === 0x02) {
                 page.jetButtonColor = color
                 if (color === "green")

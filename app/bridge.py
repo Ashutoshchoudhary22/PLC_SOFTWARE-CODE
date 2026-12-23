@@ -28,6 +28,7 @@ from logic.machine_logic import (
     get_front_down_state,
     get_rear_up_state,
     get_rear_down_state,
+    apply_optimistic_hmi_state,
     set_can_send_callback,
     set_can_send_cancel_callback,
     emergency_activate,
@@ -85,6 +86,7 @@ from hardware.plc_telemetry import (
     get_snapshot as get_plc_telemetry_snapshot,
     register_plc_telemetry_callback,
 )
+from hardware.d200_rpm import d200_real_display_text, d200_rpm_display_text
 from hardware.plc_output_map import row_for_y
 
 try:
@@ -226,6 +228,15 @@ _MACHINE_CAN_UI_ARM = {
     "brush_right_right_off": (0x0B, 0),
 }
 
+_REAR_BRUSH_MACHINE_ATTRS = frozenset(
+    {
+        "rear_brush_down",
+        "rear_brush_up",
+        "rear_brush_down_off",
+        "rear_brush_up_off",
+    }
+)
+
 # Rear/front brush UP vs DOWN — only one ON in UI and on bus.
 UP_DOWN_EXCLUSIVE = {
     0x0C: 0x0D,
@@ -289,7 +300,7 @@ class MachineBridge(QObject):
 
         self._refresh_timer = QTimer(self)
         self._refresh_timer.timeout.connect(self._refresh_states)
-        self._refresh_timer.start(250)
+        self._refresh_timer.start(150)
 
         self._http_sync_inflight = False
         self._http_sync_pending = False
@@ -510,13 +521,14 @@ class MachineBridge(QObject):
 
     def set_button_color(self, cmd: int, color: str):
         """Set the color of a specific button."""
-        if cmd in self._button_colors:
-            old_color = self._button_colors[cmd]
-
-            if old_color != color:
-                print(f"[DEBUG] UI COLOR CHANGE cmd=0x{cmd:02X}: {old_color} -> {color}")
-                self._button_colors[cmd] = color
-                self.commandButtonColorChanged.emit(cmd, color)
+        cmd_i = int(cmd) & 0xFF
+        if cmd_i not in self._button_colors:
+            self._button_colors[cmd_i] = COLOR_DEFAULT
+        old_color = self._button_colors[cmd_i]
+        if old_color != color:
+            print(f"[DEBUG] UI COLOR CHANGE cmd=0x{cmd_i:02X}: {old_color} -> {color}")
+            self._button_colors[cmd_i] = color
+            self.commandButtonColorChanged.emit(cmd_i, color)
 
     def _force_up_down_partner_off_ui(self, cmd: int) -> None:
         """When UP/DOWN goes ON, clear the opposite button (rear/front brushes)."""
@@ -622,7 +634,6 @@ class MachineBridge(QObject):
             front_brush_commands = [0x0E, 0x0F, 0x08, 0x09, 0x0A, 0x0B]
             if cmd not in front_brush_commands:
                 self._append_error_notification(f"{cmd_name}: {reason}")
-        self._emit_socket_state_snapshot()
 
     def _on_can_send_failed_threadsafe(self, cmd: int, reason: str):
         QMetaObject.invokeMethod(
@@ -675,18 +686,18 @@ class MachineBridge(QObject):
     def send_can_command_with_ui_feedback(self, cmd: int, state: int):
         """
         Arm pending UI state before CAN is sent.
-        When the UI was already armed on button click, skip a second main-thread round-trip.
+        Skip if the button handler already armed the same cmd/state (avoids duplicate UI + deadlock).
         """
-        if QThread.currentThread() == self.thread():
-            self._arm_command_ui_feedback(cmd, state)
-            return
         pending = self._pending_commands.get(cmd)
         if pending is not None and int(pending) == int(state):
+            return
+        if QThread.currentThread() == self.thread():
+            self._arm_command_ui_feedback(cmd, state)
             return
         QMetaObject.invokeMethod(
             self,
             "_arm_command_ui_feedback",
-            Qt.BlockingQueuedConnection,
+            Qt.QueuedConnection,
             Q_ARG(int, cmd),
             Q_ARG(int, state),
         )
@@ -705,8 +716,13 @@ class MachineBridge(QObject):
             self._timeout_timers[cmd].stop()
             self._timeout_timers[cmd] = None
 
-        print(f"[DEBUG] Button clicked cmd=0x{cmd:02X} state={state} -> BLUE (pending armed)")
-        self.set_button_color(cmd, COLOR_BLUE)
+        fast_ui = not can_require_response()
+        if fast_ui:
+            print(f"[DEBUG] Button clicked cmd=0x{cmd:02X} state={state} -> instant UI")
+            self.set_button_color(cmd, self._color_for_gpio_state(state))
+        else:
+            print(f"[DEBUG] Button clicked cmd=0x{cmd:02X} state={state} -> BLUE (pending armed)")
+            self.set_button_color(cmd, COLOR_BLUE)
         self._pending_commands[cmd] = state
         self._pending_bus_sent[cmd] = False
         label = "ON" if state else "OFF"
@@ -720,16 +736,39 @@ class MachineBridge(QObject):
         except Exception as exc:
             print(f"[DEBUG] UI CAN log entry failed: {exc}")
 
-        # Timeout after 3 seconds
+        try:
+            timeout_ms = int(os.environ.get("CAN_UI_TIMEOUT_MS", "1500"))
+        except ValueError:
+            timeout_ms = 1500
+        timeout_ms = max(400, min(10000, timeout_ms))
         timeout_timer = QTimer(self)
         timeout_timer.setSingleShot(True)
         timeout_timer.timeout.connect(lambda c=cmd: self._on_command_timeout(c))
-        timeout_timer.start(3000)
+        timeout_timer.start(timeout_ms)
 
         self._timeout_timers[cmd] = timeout_timer
+        apply_optimistic_hmi_state(cmd, state)
+        self._emit_output_state_signals(cmd)
         if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
             self._force_up_down_partner_off_ui(cmd)
-        self._emit_socket_state_snapshot()
+
+    @pyqtSlot(int, int)
+    def _arm_plc_only_ui_feedback(self, cmd: int, state: int):
+        """PLC 0x102 only (no CAN 0x200) — do not arm pending/timeout (avoids false RED on OFF)."""
+        if is_emergency_active() and int(state) != 0:
+            self.commandErrorOccurred.emit(
+                "Emergency active — release emergency to operate.",
+                "warning",
+            )
+            return
+        if self._timeout_timers.get(cmd):
+            self._timeout_timers[cmd].stop()
+            self._timeout_timers[cmd] = None
+        self._pending_commands[cmd] = None
+        self._pending_bus_sent[cmd] = False
+        self.set_button_color(cmd, self._color_for_gpio_state(state))
+        if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
+            self._force_up_down_partner_off_ui(cmd)
 
     def _on_can_send_success_threadsafe(self, cmd: int, state: int):
         QMetaObject.invokeMethod(
@@ -762,15 +801,27 @@ class MachineBridge(QObject):
         self._note_trusted_ui(cmd, state)
         if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
             self._force_up_down_partner_off_ui(cmd)
-        self._emit_socket_state_snapshot()
 
     @pyqtSlot(int, int)
     def _on_can_send_success(self, cmd: int, state: int):
         """Legacy name — use _on_can_bus_send_ok."""
         self._on_can_bus_send_ok(cmd, state)
 
+    @staticmethod
+    def _ignore_rear_brush_bus_gpio(cmd: int) -> bool:
+        if int(cmd) not in (0x0C, 0x0D):
+            return False
+        try:
+            from logic.machine_logic import rear_brush_stm32_enabled
+
+            return not rear_brush_stm32_enabled()
+        except Exception:
+            return True
+
     def on_gpio_status_received(self, cmd: int, state: int):
         """Handle GPIO status received from STM32."""
+        if self._ignore_rear_brush_bus_gpio(cmd):
+            return
         if is_digital_input_cmd(cmd):
             idx = index_for_cmd(cmd)
             from hardware.digital_inputs import is_plate_toggle_cmd
@@ -856,8 +907,6 @@ class MachineBridge(QObject):
                     self._force_up_down_partner_off_ui(cmd)
             else:
                 print(f"[DEBUG] Periodic status ignored for UI color: cmd=0x{cmd:02X}, state={state}")
-
-        self._emit_socket_state_snapshot()
 
     @pyqtSlot(int, result=str)
     def getCommandButtonColor(self, cmd: int):
@@ -948,6 +997,34 @@ class MachineBridge(QObject):
         self.rearUpStateChanged.emit()
         self.rearDownStateChanged.emit()
 
+    def _emit_output_state_signals(self, cmd: int) -> None:
+        c = int(cmd) & 0xFF
+        if c == 0x10:
+            self.litterStateChanged.emit()
+            self.sweepingStateChanged.emit()
+        elif c == 0x11:
+            self.sweepingStateChanged.emit()
+            self.litterStateChanged.emit()
+        elif c == 0x08:
+            self.leftExtendStateChanged.emit()
+            self.leftRetractStateChanged.emit()
+        elif c == 0x09:
+            self.leftRetractStateChanged.emit()
+            self.leftExtendStateChanged.emit()
+        elif c == 0x0A:
+            self.rightExtendStateChanged.emit()
+            self.rightRetractStateChanged.emit()
+        elif c == 0x0B:
+            self.rightRetractStateChanged.emit()
+            self.rightExtendStateChanged.emit()
+        elif c == 0x0E:
+            self.frontUpStateChanged.emit()
+            self.frontDownStateChanged.emit()
+        elif c == 0x0F:
+            self.frontDownStateChanged.emit()
+            self.frontUpStateChanged.emit()
+        # Rear 0x0C/0x0D: state signals only after machine_logic sets getRear*State().
+
     @pyqtSlot(int, result=bool)
     def getGpioState(self, cmd):
         """Get the state of a specific GPIO command from HMI32."""
@@ -965,7 +1042,12 @@ class MachineBridge(QObject):
             return
         arm = _MACHINE_CAN_UI_ARM.get(attr)
         if arm is not None:
-            self._arm_command_ui_feedback(arm[0], arm[1])
+            from logic.machine_logic import rear_brush_stm32_enabled
+
+            if attr in _REAR_BRUSH_MACHINE_ATTRS and not rear_brush_stm32_enabled():
+                self._arm_plc_only_ui_feedback(arm[0], arm[1])
+            else:
+                self._arm_command_ui_feedback(arm[0], arm[1])
         run_machine_background(attr, getattr(self.machine, attr))
 
     def _run_machine(self, label: str, fn):
@@ -1475,6 +1557,14 @@ class MachineBridge(QObject):
     @pyqtSlot(result=str)
     def getPlcD200CountDisplay(self):
         return d200_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcD200RealDisplay(self):
+        return d200_real_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcD200RpmDisplay(self):
+        return d200_rpm_display_text(self._plc_can_ready_for_analog())
 
     @pyqtSlot(result=str)
     def getPlcDa0Display(self):

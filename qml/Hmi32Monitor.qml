@@ -12,6 +12,8 @@ Rectangle {
     property string plcAd0Temperature: "Waiting for PLC data"
     property string plcAd1Temperature: "Waiting for PLC data"
     property string plcD200Count: "Waiting for PLC data"
+    property string plcD200Real: "Waiting for PLC data"
+    property string plcD200Rpm: "Waiting for PLC data"
     property string plcDa0Value: "Waiting for PLC data"
     property string plcDa1Value: "Waiting for PLC data"
     property string plcD14Data: "Waiting for PLC data"
@@ -95,6 +97,8 @@ Rectangle {
         plcAd0Temperature = machineBridge.getPlcAd0TemperatureDisplay()
         plcAd1Temperature = machineBridge.getPlcAd1TemperatureDisplay()
         plcD200Count = machineBridge.getPlcD200CountDisplay()
+        plcD200Real = machineBridge.getPlcD200RealDisplay()
+        plcD200Rpm = machineBridge.getPlcD200RpmDisplay()
         plcDa0Value = machineBridge.getPlcDa0Display()
         plcDa1Value = machineBridge.getPlcDa1Display()
         plcD14Data = machineBridge.getPlcD14Display()
@@ -250,7 +254,7 @@ Rectangle {
             }
         }
 
-        // PLC analog telemetry (CAN 0x101) + D14 block (CAN 0x103)
+        // PLC analog telemetry (CAN 0x105) + D14 block (CAN 0x103)
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 340
@@ -334,7 +338,7 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 6
                         Text {
-                            text: "D200 Count"
+                            text: "D200 Count (PLC)"
                             color: root.textDim
                             font.pixelSize: 14
                         }
@@ -351,6 +355,61 @@ Rectangle {
                                 text: hmi32MonitorRoot.plcD200Count
                                 color: hmi32MonitorRoot.plcD200Count === "CAN disconnected" ? root.errorRed
                                        : (/^\d+$/.test(hmi32MonitorRoot.plcD200Count) ? root.iconColor : root.textDim)
+                                font.pixelSize: 22
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "Real (count × 0.5969)"
+                            color: root.textDim
+                            font.pixelSize: 14
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52
+                            color: "#0a1a2a"
+                            border.color: /^\d+\.\d+$/.test(hmi32MonitorRoot.plcD200Real)
+                                     ? root.accentGreen : root.borderHover
+                            border.width: 2
+                            radius: 4
+                            Text {
+                                anchors.centerIn: parent
+                                text: hmi32MonitorRoot.plcD200Real
+                                color: hmi32MonitorRoot.plcD200Real === "CAN disconnected" ? root.errorRed
+                                       : (/^\d+\.\d+$/.test(hmi32MonitorRoot.plcD200Real) ? root.iconColor : root.textDim)
+                                font.pixelSize: 22
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "RPM (time from count)"
+                            color: root.textDim
+                            font.pixelSize: 14
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52
+                            color: "#0a1a2a"
+                            border.color: (/^\d+$/.test(hmi32MonitorRoot.plcD200Rpm) || /^\d+\.\d+$/.test(hmi32MonitorRoot.plcD200Rpm))
+                                     ? root.accentGreen : root.borderHover
+                            border.width: 2
+                            radius: 4
+                            Text {
+                                anchors.centerIn: parent
+                                text: hmi32MonitorRoot.plcD200Rpm
+                                color: hmi32MonitorRoot.plcD200Rpm === "CAN disconnected" ? root.errorRed
+                                       : ((/^\d+$/.test(hmi32MonitorRoot.plcD200Rpm) || /^\d+\.\d+$/.test(hmi32MonitorRoot.plcD200Rpm))
+                                          ? root.iconColor : root.textDim)
                                 font.pixelSize: 22
                                 font.bold: true
                             }

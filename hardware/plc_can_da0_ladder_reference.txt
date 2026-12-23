@@ -3,7 +3,11 @@ COOLMAY CX3G + RK3588 — CAN DA0 + DA1 (mirrored)
 D8442 = K258 → RX on 0x102 only.
 
 HMI: suction slider → CAN 0x102 K53 only (DA1 no separate TX).
-UI DA1 display = same 0x101 bytes 6-7 as DA0 (D8050).
+UI DA1 display = same 0x105 bytes 6-7 as DA0 (D8050).
+
+CAN TX ID (M600 OFF) — telemetry AD0/AD1/D200/DA0:
+  MOV K261 D8440          ; 261 decimal = 0x105 (was K257 = 0x101)
+  M600 ON → MOV K259 D8440  ; 0x103 D14 block (unchanged)
 
 Ladder — CAN receive (unchanged)
 --------------------------------
@@ -16,13 +20,21 @@ DA1 = copy of DA0 on register D8051 (add next rung):
 Place after K53 rung, before RST M8423.
 Delete separate K54 / MOV D801 D8051 if not needed.
 
-Telemetry 0x101 (M600 OFF)
+Telemetry 0x105 (M600 OFF — D8440 = K261)
 ---------------------------
+  MOV D200 D612           ; counter → bytes 4-5 (HMI D200 Count) — every scan before CAN TX
   MOV D8050 D613          ; DA0 → bytes 6-7 (HMI DA0 + DA1 read this)
 
-Optional: MOV D8051 D612 only if you want DA1 echoed on bytes 4-5 (not required for HMI).
+Do NOT MOV D8051 D612 if HMI should show a live D200 counter (overwrites count).
+
+If count is only in D14 for 0x103: set env PLC_D200_FROM_D14=1 on RK3588.
+
+D200 scaled “real” on PLC (optional — HMI also computes count × 0.5969):
+  Use 32-bit float or DINT math per Coolmay manual, store e.g. D201 for records.
+  HMI reads count on 0x105; RPM is calculated on RK3588 from pulse timing.
 
 Verify
 ------
-  Suction → D8050=2000 → D8051=2000 → 0x101 … D0 07
+  Suction → D8050=2000 → D8051=2000 → 0x105 … D0 07
+  candump can0,105:7FF
   HMI LADDER DA0 and LADDER DA1 both show 2000

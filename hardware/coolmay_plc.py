@@ -361,6 +361,34 @@ def _on_frame_fail(meta: dict, reason: str) -> None:
     _notify_result(y_id, turn_on, reason, False)
 
 
+def send_plc_d800_k(k: int) -> bool:
+    """One D800 ladder key on CAN 0x102 (byte0 = K value). Used for ordered SET/RST bursts."""
+    cmd_byte = int(k) & 0xFF
+    payload = [cmd_byte] + [0] * (PLC_DLC - 1)
+    if not plc_can_interface_ready():
+        try:
+            from app.can_setup import ensure_can_link_up
+
+            ensure_can_link_up()
+        except Exception:
+            pass
+    if not plc_can_interface_ready():
+        print(f"[PLC] D800 K{cmd_byte} skipped — CAN bus not ready")
+        return False
+    print(f"[PLC] queue D800 K{cmd_byte} id=0x{PLC_CAN_ID:03X} byte=0x{cmd_byte:02X}")
+    entry = {
+        "timestamp": _get_timestamp_ms(),
+        "arbitration_id": PLC_CAN_ID,
+        "data": payload,
+        "type": "plc",
+        "direction": "ui",
+        "cmd_byte": cmd_byte,
+        "name": f"D800 K{cmd_byte}",
+    }
+    _push_message_log(entry)
+    return enqueue_can_frame(PLC_CAN_ID, payload)
+
+
 def send_plc_digital_output(y_id: str, turn_on: bool) -> bool:
     """
     Queue a PLC output command. Returns True if accepted for transmit (async).
@@ -372,12 +400,13 @@ def send_plc_digital_output(y_id: str, turn_on: bool) -> bool:
         _notify_result(y_key, turn_on, f"Unknown PLC output {y_id}", False)
         return False
 
-    try:
-        from app.can_setup import ensure_can_link_up
+    if not plc_can_interface_ready():
+        try:
+            from app.can_setup import ensure_can_link_up
 
-        ensure_can_link_up()
-    except Exception:
-        pass
+            ensure_can_link_up()
+        except Exception:
+            pass
     if not plc_can_interface_ready():
         reason = "CAN bus not ready (can0)"
         _set_tx_status(y_key, status="failed", last_error=reason)

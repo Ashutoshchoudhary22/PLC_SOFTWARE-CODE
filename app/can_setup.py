@@ -11,6 +11,9 @@ from app.config import log
 CAN_INTERFACE = os.environ.get("CAN_INTERFACE", "can0")
 _last_setup_monotonic = 0.0
 _SETUP_MIN_INTERVAL_SEC = 10.0
+_link_up_cache_mono = 0.0
+_link_up_cached = False
+_LINK_UP_CACHE_SEC = 2.0
 
 
 def _bitrate() -> int:
@@ -24,15 +27,30 @@ def _run(cmd: list, *, timeout: float = 8.0) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
+def _invalidate_link_up_cache() -> None:
+    global _link_up_cached, _link_up_cache_mono
+    _link_up_cached = False
+    _link_up_cache_mono = 0.0
+
+
 def can_link_is_up(ifname: Optional[str] = None) -> bool:
+    global _link_up_cache_mono, _link_up_cached
     if sys.platform != "linux":
         return False
+    now = time.monotonic()
+    if _link_up_cached and (now - _link_up_cache_mono) < _LINK_UP_CACHE_SEC:
+        return True
     iface = ifname or CAN_INTERFACE
     try:
         r = _run(["ip", "link", "show", iface], timeout=3)
-        return r.returncode == 0 and "state UP" in (r.stdout or "")
+        up = r.returncode == 0 and "state UP" in (r.stdout or "")
+        _link_up_cached = up
+        _link_up_cache_mono = now
+        return up
     except Exception as exc:
         log(f"CAN: link check failed: {exc}")
+        _link_up_cached = False
+        _link_up_cache_mono = now
         return False
 
 
@@ -52,6 +70,7 @@ def setup_can_bus(*, force: bool = False) -> bool:
         return True
 
     _last_setup_monotonic = now
+    _invalidate_link_up_cache()
     iface = CAN_INTERFACE
     bitrate = _bitrate()
 

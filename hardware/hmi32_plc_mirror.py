@@ -47,10 +47,8 @@ def mirror_hmi32_can_to_plc(cmd: int, state: int) -> bool:
     if not y_id:
         return False
     try:
-        from app.can_setup import ensure_can_link_up
         from hardware.coolmay_plc import command_byte_for, send_plc_digital_output
 
-        ensure_can_link_up()
         on = bool(int(state))
         b = command_byte_for(y_id, on)
         print(

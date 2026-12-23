@@ -11,8 +11,6 @@ Rectangle {
     property bool frontDownOn: false
     property bool rearUpOn: false
     property bool rearDownOn: false
-    property bool rearBrushGuard: false
-    
     // A25 Sensor distance
     property int a25DistanceMm: 0
     property real a25DistanceCm: a25DistanceMm / 10.0
@@ -45,15 +43,13 @@ Rectangle {
     property bool frontUpGreenLocked: false
     property bool canUseExtractRetract: true
 
-    // PLC DA0 / DA1 feedback (0–4000) from ladder — not the slider echo
+    // PLC DA0 feedback (0–4000) from ladder — not the slider echo
     property string plcDa0LadderValue: "—"
-    property string plcDa1LadderValue: "—"
 
     function refreshPlcDa0FromLadder() {
         if (typeof machineBridge === "undefined")
             return
         plcDa0LadderValue = machineBridge.getPlcDa0Display()
-        plcDa1LadderValue = machineBridge.getPlcDa1Display()
     }
 
     // Button colors - SAME machineBridge mapping
@@ -151,6 +147,21 @@ Rectangle {
     Connections {
         target: machineBridge
 
+        onRearUpStateChanged: {
+            page.rearUpOn = machineBridge.getRearUpState()
+            if (!page.rearUpOn && !page.rearDownOn) {
+                page.rearLeftActive = false
+                page.rearRightActive = false
+            }
+        }
+
+        onRearDownStateChanged: {
+            page.rearDownOn = machineBridge.getRearDownState()
+            var down = page.rearDownOn || page.rearDownButtonColor === "green"
+            page.rearLeftActive = down
+            page.rearRightActive = down
+        }
+
         onCommandButtonColorChanged: {
             var cmd = arguments[0]
             var color = arguments[1]
@@ -168,11 +179,22 @@ Rectangle {
             else if (cmd === 0x0F) page.frontDownButtonColor = color
             else if (cmd === 0x0B) page.rightRetractButtonColor = color
             else if (cmd === 0x0A) page.rightExtractButtonColor = color
-                            else if (cmd === 0x0C) {
+            else if (cmd === 0x0C) {
                 page.rearUpButtonColor = color
+                if (color === "green") page.rearUpOn = true
+                else if (color === "default" || color === "red") page.rearUpOn = false
             }
             else if (cmd === 0x0D) {
                 page.rearDownButtonColor = color
+                if (color === "green") {
+                    page.rearDownOn = true
+                    page.rearLeftActive = true
+                    page.rearRightActive = true
+                } else if (color === "default" || color === "red") {
+                    page.rearDownOn = false
+                    page.rearLeftActive = false
+                    page.rearRightActive = false
+                }
             }
         }
     }
@@ -200,13 +222,6 @@ Rectangle {
         onPlcAnalogTelemetryChanged: page.refreshPlcDa0FromLadder()
     }
     
-    Timer {
-        id: rearBrushGuardTimer
-        interval: 800
-        repeat: false
-        onTriggered: page.rearBrushGuard = false
-    }
-
     Timer {
         id: a25RefreshTimer
         interval: 200
@@ -1242,46 +1257,6 @@ Rectangle {
             }
         }
 
-        // ================= DA1 (mirrors DA0 / D8051) =================
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 72
-            radius: 7
-            color: cardBg
-            border.color: cyan
-            border.width: 2
-            clip: true
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 20
-                spacing: 10
-
-                Text {
-                    text: "LADDER DA1 (0–4000)"
-                    color: amber
-                    font.pixelSize: 11
-                    font.bold: true
-                }
-
-                Text {
-                    text: "same as DA0 · D8051"
-                    color: textDim
-                    font.pixelSize: 10
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Text {
-                    text: page.plcDa0LadderValue
-                    color: /^\d+$/.test(page.plcDa0LadderValue) ? cyan : textDim
-                    font.pixelSize: 16
-                    font.bold: true
-                }
-            }
-        }
-
         // ================= REAR BRUSHES CARD =================
         Rectangle {
             Layout.fillWidth: true
@@ -1426,19 +1401,12 @@ Rectangle {
                                 }
 
                                 onClicked: {
-                                    if (page.rearBrushGuard)
-                                        return
-                                    page.rearBrushGuard = true
-                                    rearBrushGuardTimer.restart()
-                                    if (!page.rearUpOn) {
-                                        page.rearUpOn = true
-                                        page.rearDownOn = false
-                                        machineBridge.rearBrushUp()
-                                        page.rearLeftActive = false
-                                        page.rearRightActive = false
-                                    } else {
-                                        page.rearUpOn = false
+                                    if (machineBridge.getRearUpState()) {
                                         machineBridge.rearBrushUpOff()
+                                    } else {
+                                        if (machineBridge.getRearDownState())
+                                            machineBridge.rearBrushDownOff()
+                                        machineBridge.rearBrushUp()
                                     }
                                 }
                             }
@@ -1473,21 +1441,12 @@ Rectangle {
                                 }
 
                                 onClicked: {
-                                    if (page.rearBrushGuard)
-                                        return
-                                    page.rearBrushGuard = true
-                                    rearBrushGuardTimer.restart()
-                                    if (!page.rearDownActive()) {
-                                        page.rearDownOn = true
-                                        page.rearUpOn = false
-                                        machineBridge.rearBrushDown()
-                                        page.rearLeftActive = true
-                                        page.rearRightActive = true
-                                    } else {
-                                        page.rearDownOn = false
+                                    if (machineBridge.getRearDownState()) {
                                         machineBridge.rearBrushDownOff()
-                                        page.rearLeftActive = false
-                                        page.rearRightActive = false
+                                    } else {
+                                        if (machineBridge.getRearUpState())
+                                            machineBridge.rearBrushUpOff()
+                                        machineBridge.rearBrushDown()
                                     }
                                 }
                             }

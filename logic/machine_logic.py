@@ -200,30 +200,59 @@ def _plc_exclusive_outputs(*, litter_on: bool) -> None:
         print(f"[PLC] litter/sweep exclusive: {exc}")
 
 
+# Ladder D800 decode (COMPLETE LOGIC FIX): K11/K12 → M402, K13/K14 → M403.
+# Y003 rung needs NC M402 — always RST opposite M before SET.
+_REAR_K_RST_M403 = 0x0E  # K14
+_REAR_K_SET_M402 = 0x0B  # K11
+_REAR_K_RST_M402 = 0x0C  # K12
+_REAR_K_SET_M403 = 0x0D  # K13
+
+
+def rear_brush_stm32_enabled() -> bool:
+    return os.environ.get("REAR_BRUSH_STM32", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _plc_d800_burst(k: int, *, pulses: int = 2, gap_s: float = 0.05) -> None:
+    from hardware.coolmay_plc import send_plc_d800_k
+
+    for i in range(max(1, int(pulses))):
+        send_plc_d800_k(k)
+        if i + 1 < pulses:
+            time.sleep(gap_s)
+
+
 def _plc_rear_brush_exclusive(*, up_on: bool) -> None:
-    """Y002 RB UP vs Y003 RB DOWN — only one PLC output on at a time.
-
-    HMI rear-UP cmd is 0x0C; PLC Y002 OFF is also 0x0C (K12 RST M511).
-    UP ON must send 0x0B (K11 SET M511), never 0x0C.
-    """
+    """RB UP = M402 ON (Y002 path). RB DOWN = M403 ON; M402 must be OFF first (ladder NC M402 on Y003)."""
+    global _rear_up_state, _rear_down_state
     try:
-        from hardware.coolmay_plc import send_plc_digital_output
-
         if up_on:
-            send_plc_digital_output("Y003", False)  # 0x0E RST M512
-            send_plc_digital_output("Y002", True)   # 0x0B SET M511
+            if _rear_down_state:
+                _plc_d800_burst(_REAR_K_RST_M403)
+                time.sleep(0.12)
+            _plc_d800_burst(_REAR_K_SET_M402)
         else:
-            send_plc_digital_output("Y002", False)  # 0x0C RST M511
-            send_plc_digital_output("Y003", True)   # 0x0D SET M512
+            _plc_d800_burst(_REAR_K_RST_M402)
+            time.sleep(0.12)
+            _plc_d800_burst(_REAR_K_SET_M403)
     except Exception as exc:
         print(f"[PLC] rear brush exclusive: {exc}")
 
 
 def _plc_rear_y(y_id: str, turn_on: bool) -> None:
     try:
-        from hardware.coolmay_plc import send_plc_digital_output
+        if y_id == "Y002":
+            _plc_d800_burst(_REAR_K_RST_M402 if not turn_on else _REAR_K_SET_M402)
+        elif y_id == "Y003":
+            _plc_d800_burst(_REAR_K_RST_M403 if not turn_on else _REAR_K_SET_M403)
+        else:
+            from hardware.coolmay_plc import send_plc_digital_output
 
-        send_plc_digital_output(y_id, turn_on)
+            send_plc_digital_output(y_id, turn_on)
     except Exception as exc:
         print(f"[PLC] {y_id} {'ON' if turn_on else 'OFF'}: {exc}")
 
@@ -511,6 +540,50 @@ def get_rear_up_state() -> bool:
 def get_rear_down_state() -> bool:
     global _rear_down_state
     return _rear_down_state
+
+
+def apply_optimistic_hmi_state(cmd: int, state: int) -> None:
+    """Latch HMI get*State() as soon as the button is pressed (before the machine queue)."""
+    global _litter_state, _sweeping_state
+    global _left_extend_state, _left_retract_state
+    global _right_extend_state, _right_retract_state
+    global _front_up_state, _front_down_state
+    global _rear_up_state, _rear_down_state
+    on = int(state) == 1
+    c = int(cmd) & 0xFF
+    if c == 0x10:
+        _litter_state = on
+        if on:
+            _sweeping_state = False
+    elif c == 0x11:
+        _sweeping_state = on
+        if on:
+            _litter_state = False
+    elif c == 0x08:
+        _left_extend_state = on
+        if on:
+            _left_retract_state = False
+    elif c == 0x09:
+        _left_retract_state = on
+        if on:
+            _left_extend_state = False
+    elif c == 0x0A:
+        _right_extend_state = on
+        if on:
+            _right_retract_state = False
+    elif c == 0x0B:
+        _right_retract_state = on
+        if on:
+            _right_extend_state = False
+    elif c == 0x0E:
+        _front_up_state = on
+        if on:
+            _front_down_state = False
+    elif c == 0x0F:
+        _front_down_state = on
+        if on:
+            _front_up_state = False
+    # Rear UP/DOWN: do not optimistic-latch — QML toggles from getRear*State() after PLC/CAN runs.
 
 
 
@@ -944,37 +1017,45 @@ class Machine:
     # ===== BRUSH UP / DOWN (Rear) — PLC Y002/Y003 first, then STM32 0x200 =====
     def rear_brush_down(self):
         global _rear_up_state, _rear_down_state
-        hw.REAR_UP.off()
         _rear_up_state = False
         _plc_rear_brush_exclusive(up_on=False)
-        _send_can(0x0C, 0, force=True)
-        hw.REAR_DOWN.on()
-        _send_can(0x0D, 1)
+        time.sleep(0.1)
         _rear_down_state = True
+        if rear_brush_stm32_enabled():
+            hw.REAR_UP.off()
+            hw.REAR_DOWN.on()
+            _send_can(0x0C, 0, force=True)
+            _send_can(0x0D, 1, force=True)
 
     def rear_brush_up(self):
         global _rear_up_state, _rear_down_state
-        hw.REAR_DOWN.off()
         _rear_down_state = False
         _plc_rear_brush_exclusive(up_on=True)
-        _send_can(0x0D, 0, force=True)
-        hw.REAR_UP.on()
-        _send_can(0x0C, 1)
+        time.sleep(0.1)
         _rear_up_state = True
+        if rear_brush_stm32_enabled():
+            hw.REAR_DOWN.off()
+            hw.REAR_UP.on()
+            _send_can(0x0D, 0, force=True)
+            _send_can(0x0C, 1, force=True)
 
     def rear_brush_down_off(self):
         global _rear_down_state
-        hw.REAR_DOWN.off()
         _plc_rear_y("Y003", False)
-        _send_can(0x0D, 0, force=True)
+        time.sleep(0.05)
         _rear_down_state = False
+        if rear_brush_stm32_enabled():
+            hw.REAR_DOWN.off()
+            _send_can(0x0D, 0, force=True)
 
     def rear_brush_up_off(self):
         global _rear_up_state
-        hw.REAR_UP.off()
         _plc_rear_y("Y002", False)
-        _send_can(0x0C, 0, force=True)
+        time.sleep(0.05)
         _rear_up_state = False
+        if rear_brush_stm32_enabled():
+            hw.REAR_UP.off()
+            _send_can(0x0C, 0, force=True)
 
     # ===== LEFT EXTRACT / RETRACT — opposite OFF print first, then ON =====
     def brush_left_left_on(self):

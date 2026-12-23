@@ -44,7 +44,7 @@ CAN_ID_PA0_ANALOG = 0x205
 try:
     from hardware.plc_telemetry import PLC_D14_CAN_ID, PLC_TELEMETRY_CAN_ID
 except ImportError:
-    PLC_TELEMETRY_CAN_ID = 0x101
+    PLC_TELEMETRY_CAN_ID = 0x105
     PLC_D14_CAN_ID = 0x103
 _RECV_CAN_IDS = (
     CAN_ID_DISTANCE,
@@ -66,7 +66,7 @@ def _build_recv_can_filters():
             {"can_id": can_id, "can_mask": 0x7FF, "extended": False}
             for can_id in _RECV_CAN_IDS
         ]
-    # No kernel filters — receive all frames; filter IDs in Python (0x101 / 0x103 PLC).
+    # No kernel filters — receive all frames; filter IDs in Python (0x105 / 0x103 PLC).
     return None
 
 
@@ -1061,11 +1061,6 @@ def _can_worker():
         except Exception as e:
             print(f"[DEBUG] CAN worker error: {e}")
         finally:
-            # Yield when backlog exists; longer pause only when idle (buffer protection).
-            if _msg_queue.empty():
-                time.sleep(0.02)
-            else:
-                time.sleep(0.002)
             try:
                 _msg_queue.task_done()
             except Exception:
@@ -1186,12 +1181,7 @@ def can_send(cmd: int, state: int, force: bool = False) -> bool:
     _msg_queue.put((cmd, state))
     _last_cmd = cmd
     _last_state = state
-    try:
-        from hardware.hmi32_plc_mirror import mirror_hmi32_can_to_plc
-
-        mirror_hmi32_can_to_plc(cmd, state)
-    except Exception as exc:
-        print(f"[PLC] mirror hook error: {exc}")
+    # PLC 0x102 is sent from machine_logic._send_can / explicit _plc_rear_y — not here.
     return True
 
 

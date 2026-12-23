@@ -256,7 +256,7 @@ def can_require_response() -> bool:
     cfg = _read_backend_config_data()
     if "canRequireResponse" in cfg:
         return bool(cfg.get("canRequireResponse"))
-    return True
+    return False
 
 DEBUG = True  # os.environ.get("HMI_DEBUG", "").strip().lower() in ("1", "true", "yes")
 

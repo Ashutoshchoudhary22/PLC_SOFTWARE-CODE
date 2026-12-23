@@ -153,14 +153,9 @@ def is_connected() -> bool:
 
 
 def _emit_or_queue(event: str, payload: Dict[str, Any]) -> None:
+    """Never emit on the caller thread — HMI clicks must not wait on websocket."""
     if not is_available():
         return
-    if is_connected() and _sio is not None:
-        try:
-            _sio.emit(event, payload)
-            return
-        except Exception:
-            pass
     try:
         emit_queue.put_nowait({"event": event, "payload": payload})
     except queue.Full:

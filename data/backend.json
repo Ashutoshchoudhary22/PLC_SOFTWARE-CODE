@@ -1,6 +1,6 @@
 {
   "backendBaseUrl": "https://monitor.dynacleanindustries.com",
-  "canRequireResponse": true,
+  "canRequireResponse": false,
   "cameraAutoSave": true,
   "cameraClipSec": 120,
   "cameraMdvrSave": true,
