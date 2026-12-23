@@ -250,8 +250,18 @@ def _plc_rear_y(y_id: str, turn_on: bool) -> None:
         elif y_id == "Y003":
             _plc_d800_burst(_REAR_K_RST_M403 if not turn_on else _REAR_K_SET_M403)
         else:
-            from hardware.coolmay_plc import send_plc_digital_output
+            _plc_output_y(y_id, turn_on)
+    except Exception as exc:
+        print(f"[PLC] {y_id} {'ON' if turn_on else 'OFF'}: {exc}")
 
+
+def _plc_output_y(y_id: str, turn_on: bool) -> None:
+    """Y004–Y007 etc. via CAN map; double-pulse ON for Coolmay D800 latch."""
+    try:
+        from hardware.coolmay_plc import send_plc_digital_output
+
+        send_plc_digital_output(y_id, turn_on)
+        if turn_on:
             send_plc_digital_output(y_id, turn_on)
     except Exception as exc:
         print(f"[PLC] {y_id} {'ON' if turn_on else 'OFF'}: {exc}")
@@ -583,7 +593,14 @@ def apply_optimistic_hmi_state(cmd: int, state: int) -> None:
         _front_down_state = on
         if on:
             _front_up_state = False
-    # Rear UP/DOWN: do not optimistic-latch — QML toggles from getRear*State() after PLC/CAN runs.
+    elif c == 0x0C:
+        _rear_up_state = on
+        if on:
+            _rear_down_state = False
+    elif c == 0x0D:
+        _rear_down_state = on
+        if on:
+            _rear_up_state = False
 
 
 
@@ -1058,77 +1075,108 @@ class Machine:
             _send_can(0x0C, 0, force=True)
 
     # ===== LEFT EXTRACT / RETRACT — opposite OFF print first, then ON =====
-    def brush_left_left_on(self):
+    def brush_left_extract_on(self):
+        """One machine-queue job: retract off then extract on (PLC + CAN)."""
         global _left_extend_state, _left_retract_state
-        # print(f"BRUSH LEFT - RETRACT OFF{relay_log('LEFT_RETRACT')}")
         hw.LEFT_RETRACT.off()
         _left_retract_state = False
-        hw.LEFT_EXTEND.on()
-        _send_can(0x08, 1)
+        _plc_output_y("Y005", False)
+        _send_can(0x09, 0, force=True)
         _can_states[0x09] = 0
+        time.sleep(0.06)
+        hw.LEFT_EXTEND.on()
+        _plc_output_y("Y004", True)
+        _send_can(0x08, 1, force=True)
         _left_extend_state = True
 
-    def brush_left_left_off(self):
+    def brush_left_extract_off(self):
         global _left_extend_state
-        # print(f"BRUSH LEFT - EXTRACT OFF{relay_log('LEFT_EXTEND')}")
         hw.LEFT_EXTEND.off()
-        _plc_rear_y("Y004", False)
+        _plc_output_y("Y004", False)
         _send_can(0x08, 0, force=True)
         _left_extend_state = False
 
-    def brush_left_right_on(self):
+    def brush_left_retract_on(self):
         global _left_extend_state, _left_retract_state
-        # print(f"BRUSH LEFT - EXTRACT OFF{relay_log('LEFT_EXTEND')}")
         hw.LEFT_EXTEND.off()
         _left_extend_state = False
-        hw.LEFT_RETRACT.on()
-        _send_can(0x09, 1)
+        _plc_output_y("Y004", False)
+        _send_can(0x08, 0, force=True)
         _can_states[0x08] = 0
+        time.sleep(0.06)
+        hw.LEFT_RETRACT.on()
+        _plc_output_y("Y005", True)
+        _send_can(0x09, 1, force=True)
         _left_retract_state = True
 
-    def brush_left_right_off(self):
+    def brush_left_retract_off(self):
         global _left_retract_state
-        # print(f"BRUSH LEFT - RIGHT OFF{relay_log('LEFT_RETRACT')}")
         hw.LEFT_RETRACT.off()
-        _plc_rear_y("Y005", False)
+        _plc_output_y("Y005", False)
         _send_can(0x09, 0, force=True)
         _left_retract_state = False
 
+    def brush_left_left_on(self):
+        self.brush_left_extract_on()
+
+    def brush_left_left_off(self):
+        self.brush_left_extract_off()
+
+    def brush_left_right_on(self):
+        self.brush_left_retract_on()
+
+    def brush_left_right_off(self):
+        self.brush_left_retract_off()
+
     # ===== RIGHT EXTRACT / RETRACT — opposite OFF print first, then ON =====
-    def brush_right_left_on(self):
+    def brush_right_extract_on(self):
         global _right_extend_state, _right_retract_state
-        print("Machine.brush_right_left_on() CALLED!")
-        # print(f"BRUSH RIGHT - RETRACT OFF{relay_log('RIGHT_RETRACT')}")
         hw.RIGHT_RETRACT.off()
         _right_retract_state = False
-        hw.RIGHT_EXTEND.on()
-        _send_can(0x0A, 1)
+        _plc_output_y("Y007", False)
+        _send_can(0x0B, 0, force=True)
         _can_states[0x0B] = 0
+        time.sleep(0.06)
+        hw.RIGHT_EXTEND.on()
+        _plc_output_y("Y006", True)
+        _send_can(0x0A, 1, force=True)
         _right_extend_state = True
 
-    def brush_right_left_off(self):
+    def brush_right_extract_off(self):
         global _right_extend_state
-        print("Machine.brush_right_left_off() CALLED!")
-        # print(f"BRUSH RIGHT - EXTRACT OFF{relay_log('RIGHT_EXTEND')}")
         hw.RIGHT_EXTEND.off()
-        _plc_rear_y("Y006", False)
+        _plc_output_y("Y006", False)
         _send_can(0x0A, 0, force=True)
         _right_extend_state = False
 
-    def brush_right_right_on(self):
+    def brush_right_retract_on(self):
         global _right_extend_state, _right_retract_state
-        # print(f"BRUSH RIGHT - EXTRACT OFF{relay_log('RIGHT_EXTEND')}")
         hw.RIGHT_EXTEND.off()
         _right_extend_state = False
-        hw.RIGHT_RETRACT.on()
-        _send_can(0x0B, 1)
+        _plc_output_y("Y006", False)
+        _send_can(0x0A, 0, force=True)
         _can_states[0x0A] = 0
+        time.sleep(0.06)
+        hw.RIGHT_RETRACT.on()
+        _plc_output_y("Y007", True)
+        _send_can(0x0B, 1, force=True)
         _right_retract_state = True
 
-    def brush_right_right_off(self):
+    def brush_right_retract_off(self):
         global _right_retract_state
-        # print(f"BRUSH RIGHT - RIGHT OFF{relay_log('RIGHT_RETRACT')}")
         hw.RIGHT_RETRACT.off()
-        _plc_rear_y("Y007", False)
+        _plc_output_y("Y007", False)
         _send_can(0x0B, 0, force=True)
         _right_retract_state = False
+
+    def brush_right_left_on(self):
+        self.brush_right_extract_on()
+
+    def brush_right_left_off(self):
+        self.brush_right_extract_off()
+
+    def brush_right_right_on(self):
+        self.brush_right_retract_on()
+
+    def brush_right_right_off(self):
+        self.brush_right_retract_off()

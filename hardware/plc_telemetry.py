@@ -291,6 +291,32 @@ def get_snapshot() -> Dict[str, object]:
         }
 
 
+def get_monitor_payload() -> Dict[str, object]:
+    """JSON-safe PLC RX snapshot for Socket.IO / HTTP monitor."""
+    snap = get_snapshot()
+    out: Dict[str, object] = {
+        "ad0_valid": bool(snap.get("ad0_valid")),
+        "ad1_valid": bool(snap.get("ad1_valid")),
+        "d200_valid": bool(snap.get("d200_valid")),
+        "da0_valid": bool(snap.get("da0_valid")),
+        "da1_valid": bool(snap.get("da1_valid")),
+        "d14_valid": bool(snap.get("d14_valid")),
+    }
+    for key in ("ad0_c", "ad1_c", "d200_count", "da0_raw", "da1_raw"):
+        val = snap.get(key)
+        if val is not None:
+            out[key] = val
+    if snap.get("d14_valid"):
+        out["d14"] = int(snap.get("d14") or 0)
+        out["d15"] = int(snap.get("d15") or 0)
+        out["d16"] = int(snap.get("d16") or 0)
+        out["d17"] = int(snap.get("d17") or 0)
+    age = snap.get("last_rx_age_sec")
+    if age is not None:
+        out["last_rx_age_sec"] = round(float(age), 2)
+    return out
+
+
 def handle_can_frame(data: List[int], can_id: Optional[int] = None) -> Dict[str, object]:
     """
     Parse PLC telemetry. 0x101 updates temperature + D200; 0x103 updates D14–D17.

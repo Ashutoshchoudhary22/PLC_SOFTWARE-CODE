@@ -181,7 +181,8 @@ def emit_gps(reading: Dict[str, Any]) -> None:
 
 def emit_state(states: Dict[str, Any], adc: Optional[Dict[str, Any]] = None,
                distance: Optional[Dict[str, Any]] = None,
-               runtime: Optional[Dict[str, Any]] = None) -> None:
+               runtime: Optional[Dict[str, Any]] = None,
+               plc: Optional[Dict[str, Any]] = None) -> None:
     payload = _envelope({})
     if states:
         payload["states"] = states
@@ -191,6 +192,8 @@ def emit_state(states: Dict[str, Any], adc: Optional[Dict[str, Any]] = None,
         payload["distance"] = distance
     if runtime:
         payload["runtime"] = runtime
+    if plc:
+        payload["plc"] = plc
     _emit_or_queue("machine:state", payload)
 
 

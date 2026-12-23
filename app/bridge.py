@@ -84,6 +84,7 @@ from hardware.plc_telemetry import (
     d14_display_text,
     d200_display_text,
     get_snapshot as get_plc_telemetry_snapshot,
+    get_monitor_payload as get_plc_monitor_payload,
     register_plc_telemetry_callback,
 )
 from hardware.d200_rpm import d200_real_display_text, d200_rpm_display_text
@@ -222,10 +223,18 @@ _MACHINE_CAN_UI_ARM = {
     "brush_left_left_off": (0x08, 0),
     "brush_left_right_on": (0x09, 1),
     "brush_left_right_off": (0x09, 0),
+    "brush_left_extract_on": (0x08, 1),
+    "brush_left_extract_off": (0x08, 0),
+    "brush_left_retract_on": (0x09, 1),
+    "brush_left_retract_off": (0x09, 0),
     "brush_right_left_on": (0x0A, 1),
     "brush_right_left_off": (0x0A, 0),
     "brush_right_right_on": (0x0B, 1),
     "brush_right_right_off": (0x0B, 0),
+    "brush_right_extract_on": (0x0A, 1),
+    "brush_right_extract_off": (0x0A, 0),
+    "brush_right_retract_on": (0x0B, 1),
+    "brush_right_retract_off": (0x0B, 0),
 }
 
 _REAR_BRUSH_MACHINE_ATTRS = frozenset(
@@ -236,6 +245,27 @@ _REAR_BRUSH_MACHINE_ATTRS = frozenset(
         "rear_brush_up_off",
     }
 )
+
+# Remote monitor (dynaclean) — map CAN cmd → state key (Operations / Functions / Dumping).
+_MONITOR_CMD_STATE_KEYS = {
+    0x01: "suction",
+    0x02: "jet",
+    0x03: "spray",
+    0x04: "dumpUp",
+    0x05: "dumpDown",
+    0x06: "gateOpen",
+    0x07: "gateClose",
+    0x08: "leftExtend",
+    0x09: "leftRetract",
+    0x0A: "rightExtend",
+    0x0B: "rightRetract",
+    0x0C: "rearUp",
+    0x0D: "rearDown",
+    0x0E: "frontUp",
+    0x0F: "frontDown",
+    0x10: "litter",
+    0x11: "sweeping",
+}
 
 # Rear/front brush UP vs DOWN — only one ON in UI and on bus.
 UP_DOWN_EXCLUSIVE = {
@@ -405,8 +435,17 @@ class MachineBridge(QObject):
                 timer.stop()
             self._timeout_timers[cmd] = None
 
+    def _cmd_active_for_monitor(self, cmd: int) -> bool:
+        c = int(cmd) & 0xFF
+        if self._button_colors.get(c) == COLOR_GREEN:
+            return True
+        try:
+            return int(get_gpio_state(c)) == 1
+        except Exception:
+            return False
+
     def _collect_current_states(self):
-        return {
+        states = {
             "litter": get_litter_state(),
             "sweeping": get_sweeping_state(),
             "leftExtend": get_left_extend_state(),
@@ -419,6 +458,11 @@ class MachineBridge(QObject):
             "rearDown": get_rear_down_state(),
             "buttonColors": {f"0x{int(k):02X}": v for k, v in self._button_colors.items()},
         }
+        for cmd, key in _MONITOR_CMD_STATE_KEYS.items():
+            latched = bool(states.get(key))
+            active = latched or self._cmd_active_for_monitor(cmd)
+            states[key] = active
+        return states
 
     def _collect_current_adc(self):
         try:
@@ -453,11 +497,22 @@ class MachineBridge(QObject):
             "daily": list(get_daily_runtimes() or []),
         }
 
+    def _collect_current_plc(self):
+        try:
+            telem = get_plc_monitor_payload()
+        except Exception:
+            telem = {}
+        return {
+            "telemetry": telem,
+            "canConnected": bool(self._plc_can_connected),
+        }
+
     def _emit_socket_state_snapshot(self):
         states = self._collect_current_states()
         adc = self._collect_current_adc()
         distance = self._collect_current_distance()
         runtime = self._collect_current_runtime()
+        plc = self._collect_current_plc()
 
         if _sock_emit_state is not None:
             try:
@@ -468,15 +523,16 @@ class MachineBridge(QObject):
                         adc=adc,
                         distance=distance,
                         runtime=runtime,
+                        plc=plc,
                     )
                     print("[DEBUG] State pushed to backend (socket)")
                     return
             except Exception as e:
                 print(f"[DEBUG] socket state emit error: {e}")
 
-        self._schedule_http_state_sync(states, adc, distance, runtime)
+        self._schedule_http_state_sync(states, adc, distance, runtime, plc)
 
-    def _schedule_http_state_sync(self, states, adc, distance, runtime):
+    def _schedule_http_state_sync(self, states, adc, distance, runtime, plc=None):
         if self._http_sync_inflight:
             self._http_sync_pending = True
             return
@@ -490,9 +546,10 @@ class MachineBridge(QObject):
             adc,
             distance,
             runtime,
+            plc or {},
         )
 
-    def _http_state_sync_worker(self, machine_id, states, adc, distance, runtime):
+    def _http_state_sync_worker(self, machine_id, states, adc, distance, runtime, plc):
         try:
             from logic.backend_clinet import post_hmi32_state
             ok, code, body = post_hmi32_state(
@@ -501,6 +558,7 @@ class MachineBridge(QObject):
                 adc=adc,
                 distance=distance,
                 runtime=runtime,
+                plc=plc,
                 timeout=8,
             )
             if ok:
@@ -751,6 +809,7 @@ class MachineBridge(QObject):
         self._emit_output_state_signals(cmd)
         if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
             self._force_up_down_partner_off_ui(cmd)
+        self._emit_socket_state_snapshot()
 
     @pyqtSlot(int, int)
     def _arm_plc_only_ui_feedback(self, cmd: int, state: int):
@@ -767,8 +826,11 @@ class MachineBridge(QObject):
         self._pending_commands[cmd] = None
         self._pending_bus_sent[cmd] = False
         self.set_button_color(cmd, self._color_for_gpio_state(state))
+        apply_optimistic_hmi_state(cmd, state)
+        self._emit_output_state_signals(cmd)
         if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
             self._force_up_down_partner_off_ui(cmd)
+        self._emit_socket_state_snapshot()
 
     def _on_can_send_success_threadsafe(self, cmd: int, state: int):
         QMetaObject.invokeMethod(
@@ -1023,7 +1085,12 @@ class MachineBridge(QObject):
         elif c == 0x0F:
             self.frontDownStateChanged.emit()
             self.frontUpStateChanged.emit()
-        # Rear 0x0C/0x0D: state signals only after machine_logic sets getRear*State().
+        elif c == 0x0C:
+            self.rearUpStateChanged.emit()
+            self.rearDownStateChanged.emit()
+        elif c == 0x0D:
+            self.rearDownStateChanged.emit()
+            self.rearUpStateChanged.emit()
 
     @pyqtSlot(int, result=bool)
     def getGpioState(self, cmd):
@@ -1345,6 +1412,22 @@ class MachineBridge(QObject):
 
     # ----- Left brush -----
     @pyqtSlot()
+    def brushLeftExtractOn(self):
+        self._machine("brush_left_extract_on")
+
+    @pyqtSlot()
+    def brushLeftExtractOff(self):
+        self._machine("brush_left_extract_off")
+
+    @pyqtSlot()
+    def brushLeftRetractOn(self):
+        self._machine("brush_left_retract_on")
+
+    @pyqtSlot()
+    def brushLeftRetractOff(self):
+        self._machine("brush_left_retract_off")
+
+    @pyqtSlot()
     def brushLeftLeftOn(self):
         self._machine("brush_left_left_on")
 
@@ -1361,6 +1444,22 @@ class MachineBridge(QObject):
         self._machine("brush_left_right_off")
 
     # ----- Right brush -----
+    @pyqtSlot()
+    def brushRightExtractOn(self):
+        self._machine("brush_right_extract_on")
+
+    @pyqtSlot()
+    def brushRightExtractOff(self):
+        self._machine("brush_right_extract_off")
+
+    @pyqtSlot()
+    def brushRightRetractOn(self):
+        self._machine("brush_right_retract_on")
+
+    @pyqtSlot()
+    def brushRightRetractOff(self):
+        self._machine("brush_right_retract_off")
+
     @pyqtSlot()
     def brushRightLeftOn(self):
         print("MachineBridge.brushRightLeftOn() CALLED!")
@@ -1537,6 +1636,7 @@ class MachineBridge(QObject):
                 or snap.get("d14_valid")
             ):
                 self.plcAnalogTelemetryChanged.emit()
+                self._emit_socket_state_snapshot()
 
     @pyqtSlot(result=bool)
     def isPlcCanConnected(self):
@@ -1600,6 +1700,8 @@ class MachineBridge(QObject):
     def _on_plc_command_result_main(self, y_id: str, turn_on: bool, message: str, success: bool):
         self.plcTxStatusChanged.emit(y_id)
         self.plcCommandResult.emit(y_id, turn_on, message, success)
+        if success:
+            self._emit_socket_state_snapshot()
         if not success:
             self.commandErrorOccurred.emit(message, "error")
             self.notification_history.add_notification(message, "error")

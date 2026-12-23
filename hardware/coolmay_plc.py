@@ -36,6 +36,8 @@ _da1_lock = threading.Lock()
 
 # Per-output last TX metadata: idle | queued | sent | failed
 _tx_status: Dict[str, dict] = {}
+# Last commanded ON/OFF per Y (monitor / socket — TX success, not verified on machine).
+_commanded_on: Dict[str, bool] = {}
 _status_lock = threading.Lock()
 _result_callbacks: List[Callable[[str, bool, str, bool], None]] = []
 
@@ -347,6 +349,8 @@ def _on_frame_success(meta: dict) -> None:
         last_error="",
         last_tx_time=ts,
     )
+    with _status_lock:
+        _commanded_on[y_id] = bool(turn_on)
     _plc_log(y_id, cmd_byte, turn_on, direction="tx")
     msg = f"CAN 0x{PLC_CAN_ID:03X} cmd {cmd_byte} queued on bus (not verified on PLC)"
     _notify_result(y_id, turn_on, msg, True)
@@ -434,6 +438,12 @@ def send_plc_digital_output(y_id: str, turn_on: bool) -> bool:
         _on_frame_fail(meta, reason)
         return False
     return True
+
+
+def get_commanded_digital_outputs() -> Dict[str, bool]:
+    """Y001… last ON/OFF sent on CAN 0x102 (for remote monitor)."""
+    with _status_lock:
+        return {y: bool(v) for y, v in _commanded_on.items()}
 
 
 def outputs_for_qml() -> List[dict]:

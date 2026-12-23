@@ -131,17 +131,63 @@ Rectangle {
 
 
     function canRunFrontExtractRetract() {
+        if (page.frontUpRetractRunning)
+            return true
         if (!page.frontDownOn) {
             console.log("EXTRACT/RETRACT blocked: FRONT DOWN is not ON")
             return false
         }
-
         if (!page.frontDownReady) {
             console.log("EXTRACT/RETRACT blocked: FRONT DOWN 10 sec not complete")
             return false
         }
-
         return true
+    }
+
+    function releaseLeftRetract() {
+        if (page.leftBrushMoveMode !== "leftRetract" && !page.leftRetractPressed)
+            return
+        page.leftRetractPressed = false
+        page.leftBrushMoveMode = ""
+        machineBridge.brushLeftRetractOff()
+        page.frontLeftActive = page.frontDownOn
+    }
+
+    function releaseLeftExtract() {
+        if (page.leftBrushMoveMode !== "leftExtract" && !page.leftExtractPressed)
+            return
+        page.leftExtractPressed = false
+        page.leftBrushMoveMode = ""
+        machineBridge.brushLeftExtractOff()
+        page.frontLeftActive = page.frontDownOn
+    }
+
+    function releaseRightRetract() {
+        if (page.rightBrushMoveMode !== "rightRetract" && !page.rightRetractPressed)
+            return
+        page.rightRetractPressed = false
+        page.rightBrushMoveMode = ""
+        machineBridge.brushRightRetractOff()
+        page.frontRightActive = page.frontDownOn
+    }
+
+    function releaseRightExtract() {
+        if (page.rightBrushMoveMode !== "rightExtract" && !page.rightExtractPressed)
+            return
+        page.rightExtractPressed = false
+        page.rightBrushMoveMode = ""
+        machineBridge.brushRightExtractOff()
+        page.frontRightActive = page.frontDownOn
+    }
+
+    function stopLeftExtractRetractUi() {
+        page.releaseLeftExtract()
+        page.releaseLeftRetract()
+    }
+
+    function stopRightExtractRetractUi() {
+        page.releaseRightExtract()
+        page.releaseRightRetract()
     }
 
     Connections {
@@ -454,26 +500,18 @@ Rectangle {
                                 }
 
                                 onPressed: {
-                                    if (!page.canRunFrontExtractRetract()) return
-
-                                    // LEFT: RETRACT active, EXTRACT force off
+                                    if (page.frontUpRetractRunning)
+                                        return
+                                    if (!page.canRunFrontExtractRetract())
+                                        return
                                     page.leftBrushMoveMode = "leftRetract"
-                                    page.leftExtractPressed = false
-                                    machineBridge.brushLeftLeftOff()
-
                                     page.leftRetractPressed = true
-                                    machineBridge.brushLeftRightOn()
+                                    machineBridge.brushLeftRetractOn()
                                     page.frontLeftActive = true
                                 }
 
-                                onReleased: {
-                                    if (page.leftBrushMoveMode === "leftRetract") {
-                                        page.leftRetractPressed = false
-                                        page.leftBrushMoveMode = ""
-                                        machineBridge.brushLeftRightOff()
-                                        page.frontLeftActive = page.frontDownOn
-                                    }
-                                }
+                                onReleased: page.releaseLeftRetract()
+                                onCanceled: page.releaseLeftRetract()
                             }
 
                             Button {
@@ -501,26 +539,18 @@ Rectangle {
                                 }
 
                                 onPressed: {
-                                    if (!page.canRunFrontExtractRetract()) return
-
-                                    // LEFT: EXTRACT active, RETRACT force off
+                                    if (page.frontUpRetractRunning)
+                                        return
+                                    if (!page.canRunFrontExtractRetract())
+                                        return
                                     page.leftBrushMoveMode = "leftExtract"
-                                    page.leftRetractPressed = false
-                                    machineBridge.brushLeftRightOff()
-
                                     page.leftExtractPressed = true
-                                    machineBridge.brushLeftLeftOn()
+                                    machineBridge.brushLeftExtractOn()
                                     page.frontLeftActive = true
                                 }
 
-                                onReleased: {
-                                    if (page.leftBrushMoveMode === "leftExtract") {
-                                        page.leftExtractPressed = false
-                                        page.leftBrushMoveMode = ""
-                                        machineBridge.brushLeftLeftOff()
-                                        page.frontLeftActive = page.frontDownOn
-                                    }
-                                }
+                                onReleased: page.releaseLeftExtract()
+                                onCanceled: page.releaseLeftExtract()
                             }
                         }
 
@@ -790,6 +820,8 @@ Rectangle {
                                             frontDownReadyTimer.stop()
 
                                             machineBridge.brushDownOff()
+                                            page.stopLeftExtractRetractUi()
+                                            page.stopRightExtractRetractUi()
 
                                             page.frontLeftActive = false
                                             page.frontRightActive = false
@@ -906,26 +938,18 @@ Rectangle {
                                 }
 
                                 onPressed: {
-                                    if (!page.canRunFrontExtractRetract()) return
-
-                                    // RIGHT: RETRACT active, EXTRACT force off
+                                    if (page.frontUpRetractRunning)
+                                        return
+                                    if (!page.canRunFrontExtractRetract())
+                                        return
                                     page.rightBrushMoveMode = "rightRetract"
-                                    page.rightExtractPressed = false
-                                    machineBridge.brushRightLeftOff()
-
                                     page.rightRetractPressed = true
-                                    machineBridge.brushRightRightOn()
+                                    machineBridge.brushRightRetractOn()
                                     page.frontRightActive = true
                                 }
 
-                                onReleased: {
-                                    if (page.rightBrushMoveMode === "rightRetract") {
-                                        page.rightRetractPressed = false
-                                        page.rightBrushMoveMode = ""
-                                        machineBridge.brushRightRightOff()
-                                        page.frontRightActive = page.frontDownOn
-                                    }
-                                }
+                                onReleased: page.releaseRightRetract()
+                                onCanceled: page.releaseRightRetract()
                             }
 
                             Button {
@@ -953,28 +977,18 @@ Rectangle {
                                 }
 
                                 onPressed: {
-                                    console.log("RIGHT EXTRACT BUTTON PRESSED! canUseExtractRetract:", canUseExtractRetract)
-                                    if (!page.canRunFrontExtractRetract()) return
-
-                                    // RIGHT: EXTRACT active, RETRACT force off
+                                    if (page.frontUpRetractRunning)
+                                        return
+                                    if (!page.canRunFrontExtractRetract())
+                                        return
                                     page.rightBrushMoveMode = "rightExtract"
-                                    page.rightRetractPressed = false
-                                    machineBridge.brushRightRightOff()
-
                                     page.rightExtractPressed = true
-                                    machineBridge.brushRightLeftOn()
+                                    machineBridge.brushRightExtractOn()
                                     page.frontRightActive = true
                                 }
 
-                                onReleased: {
-                                    console.log("RIGHT EXTRACT BUTTON RELEASED! canUseExtractRetract:", canUseExtractRetract)
-                                    if (page.rightBrushMoveMode === "rightExtract") {
-                                        page.rightExtractPressed = false
-                                        page.rightBrushMoveMode = ""
-                                        machineBridge.brushRightLeftOff()
-                                        page.frontRightActive = page.frontDownOn
-                                    }
-                                }
+                                onReleased: page.releaseRightExtract()
+                                onCanceled: page.releaseRightExtract()
                             }
                         }
                     }

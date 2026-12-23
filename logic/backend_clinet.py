@@ -226,6 +226,7 @@ def post_hmi32_state(
     adc=None,
     distance=None,
     runtime=None,
+    plc=None,
     timeout=10,
 ):
     """
@@ -246,6 +247,7 @@ def post_hmi32_state(
         "adc": adc if isinstance(adc, dict) else {},
         "distance": distance if isinstance(distance, dict) else {},
         "runtime": runtime if isinstance(runtime, dict) else {},
+        "plc": plc if isinstance(plc, dict) else {},
         "updated_at": datetime.utcnow().isoformat() + "Z",
     }
 
