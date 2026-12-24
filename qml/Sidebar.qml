@@ -103,7 +103,12 @@ Rectangle {
             bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
             bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
             iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("MachineInfoPage")
+            onClicked: {
+                if (sidebar.activeItem === "MachineInfoPage") {
+                    machineBridge.refreshMachineInfoFromApiNow()
+                }
+                sidebar.pageRequested("MachineInfoPage")
+            }
         }
         
         SidebarItem {

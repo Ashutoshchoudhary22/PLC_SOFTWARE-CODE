@@ -16,29 +16,49 @@ Rectangle {
     property string status: ""
     property color statusColor: root.textDim
     property bool isPageVisible: appController.currentPage === "MachineInfoPage"
+    property bool syncInProgress: false
 
-    property bool updateFromDuplicateSubmit: false
+    function beginServerSync() {
+        syncInProgress = true
+        status = "Syncing from server..."
+        statusColor = root.textDim
+        machineBridge.refreshMachineInfoFromApiNow()
+    }
 
-    Component.onCompleted: loadData()
+    function afterServerSync(ok) {
+        syncInProgress = false
+        loadData()
+        if (ok) {
+            status = "Synced from server"
+            statusColor = root.accentGreenBright
+        } else {
+            status = "Sync failed — showing last saved data"
+            statusColor = root.errorRed
+        }
+        if (machineBridge.hasMachinePasswordSet() && !unlocked) {
+            passwordOverlay.visible = true
+        }
+    }
+
+    Component.onCompleted: beginServerSync()
 
     Connections {
         target: machineBridge
         function onMachineInfoApiFinished(operation, result) {
-            if (operation === "submit") {
-                handleSubmitResult(result)
-            } else if (operation === "update") {
-                handleUpdateResult(result)
+            if (operation === "save" || operation === "submit" || operation === "update") {
+                handleSaveResult(result)
+            }
+        }
+        function onMachineInfoSyncFinished(ok) {
+            if (isPageVisible) {
+                afterServerSync(ok)
             }
         }
     }
 
     onIsPageVisibleChanged: {
-        if (isPageVisible) {
-            loadData()
-            // Re-check password gate when page becomes visible
-            if (machineBridge.hasMachinePasswordSet() && !unlocked) {
-                passwordOverlay.visible = true
-            }
+        if (isPageVisible && !syncInProgress) {
+            beginServerSync()
         }
     }
 
@@ -176,12 +196,12 @@ Rectangle {
             }
 
             Text {
-                text: "Machine ID is set automatically for this device. Enter other details below."
+                text: "Machine ID is this device's login. HMI password locks this page and matches the Monitor PLC web UI. Changes save to the database and sync both ways."
                 color: root.textDim
                 font.pixelSize: 14
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                Layout.preferredWidth: 560
+                width: 560
             }
         }
 
@@ -219,7 +239,7 @@ Rectangle {
                                 spacing: 6
 
                                 Text {
-                                    text: "Machine ID (auto)"
+                                    text: "Machine ID (login)"
                                     color: root.textDim
                                     font.pixelSize: 11
                                 }
@@ -283,7 +303,7 @@ Rectangle {
                                 spacing: 6
 
                                 Text {
-                                    text: "Password"
+                                    text: "HMI password"
                                     color: root.textDim
                                     font.pixelSize: 11
                                 }
@@ -418,8 +438,8 @@ Rectangle {
                     spacing: 10
 
                     Button {
-                        text: "SUBMIT"
-                        Layout.preferredWidth: 120
+                        text: "SAVE"
+                        Layout.preferredWidth: 140
                         Layout.preferredHeight: 56
                         font.pixelSize: 13
                         font.bold: true
@@ -433,11 +453,11 @@ Rectangle {
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
-                        onClicked: submitForm()
+                        onClicked: saveForm()
                     }
 
                     Button {
-                        text: "UPDATE"
+                        text: "SYNC"
                         Layout.preferredWidth: 120
                         Layout.preferredHeight: 56
                         font.pixelSize: 13
@@ -452,7 +472,7 @@ Rectangle {
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
-                        onClicked: updateForm()
+                        onClicked: beginServerSync()
                     }
 
                     Text {
@@ -503,66 +523,26 @@ Rectangle {
         }
     }
 
-    function submitForm() {
+    function saveForm() {
         if (password !== confirmPassword) {
             status = "Password and Confirm Password do not match"
             statusColor = root.errorRed
             return
         }
 
-        status = "Saving..."
+        status = "Saving to server..."
         statusColor = root.textDim
-        machineBridge.submitMachineInfo(machineId, clientName, location, vehiclePlateNo, password)
+        machineBridge.saveMachineInfoToApi(machineId, clientName, location, vehiclePlateNo, password)
     }
 
-    function handleSubmitResult(result) {
+    function handleSaveResult(result) {
         if (result === "success") {
-            status = "Saved successfully"
+            status = "Saved to database (web UI will see this)"
             statusColor = root.accentGreenBright
             unlocked = true
-        } else if (result === "duplicate") {
-            updateFromDuplicateSubmit = true
-            status = "Updating..."
-            statusColor = root.textDim
-            machineBridge.updateMachineInfo(machineId, clientName, location, vehiclePlateNo, password)
+            loadData()
         } else {
-            status = "Error"
-            statusColor = root.errorRed
-        }
-    }
-
-    function updateForm() {
-        if (password !== confirmPassword) {
-            status = "Password and Confirm Password do not match"
-            statusColor = root.errorRed
-            return
-        }
-
-        var data = machineBridge.loadMachineInfo()
-        if (!data || !data.machineId) {
-            status = "No machine info saved yet"
-            statusColor = root.errorRed
-            return
-        }
-
-        status = "Updating..."
-        statusColor = root.textDim
-        machineBridge.updateMachineInfo(machineId, clientName, location, vehiclePlateNo, password)
-    }
-
-    function handleUpdateResult(result) {
-        if (result === "success") {
-            if (updateFromDuplicateSubmit) {
-                status = "Updated successfully (this Machine ID was already registered)"
-                updateFromDuplicateSubmit = false
-            } else {
-                status = "Updated successfully"
-            }
-            statusColor = root.accentGreenBright
-            unlocked = true
-        } else {
-            updateFromDuplicateSubmit = false
-            status = "Error"
+            status = "Save failed — check backend URL / network"
             statusColor = root.errorRed
         }
     }

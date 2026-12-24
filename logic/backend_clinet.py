@@ -1,5 +1,5 @@
 """
-Node/Mongo backend par data bhejne ke helpers (urllib — extra dependency nahi).
+Node PLC backend (MySQL) par data bhejne ke helpers (urllib — extra dependency nahi).
 Environment:
   BACKEND_BASE_URL — override
   data/backend.json — { "backendBaseUrl": "https://monitor.dynacleanindustries.com" }
@@ -141,34 +141,33 @@ def push_gps_reading(
     machine_id,
     reading,
     post_api_gps=True,
-    post_pi_data_doc=True,
     timeout=10,
+    **_ignored,
 ):
     """
-    One GPS fix ko do jagah bhejo (optional):
+    One GPS fix ko backend bhejo (optional):
 
     1) POST /api/gps — deviceId + lat/lon/speed/alt (+ timestamp extra agar ho)
-    2) POST /api/pi-data — type=gps, poora reading dict Mongo `payload` mein (saara JSON)
-    3) Socket.IO emit `machine:gps` — realtime website dashboards ke liye
+    2) Socket.IO emit `machine:gps` — realtime website dashboards ke liye
 
     reading: get_gps_data() jaisa dict — latitude, longitude, timestamp
     Returns:
         dict with keys ok_gps, ok_pi, errors (list)
     """
     mid = str(machine_id or "").strip()
-    out = {"ok_gps": True, "ok_pi": True, "errors": []}
+    out = {"ok_gps": True, "errors": []}
     if not mid:
-        out["ok_gps"] = out["ok_pi"] = False
+        out["ok_gps"] = False
         out["errors"].append("machine_id is empty")
         return out
     if not isinstance(reading, dict):
-        out["ok_gps"] = out["ok_pi"] = False
+        out["ok_gps"] = False
         out["errors"].append("reading must be a dict")
         return out
     lat = reading.get("latitude")
     lon = reading.get("longitude")
     if lat is None or lon is None:
-        out["ok_gps"] = out["ok_pi"] = False
+        out["ok_gps"] = False
         out["errors"].append("latitude/longitude missing")
         return out
 
@@ -206,17 +205,6 @@ def push_gps_reading(
         if not ok:
             out["errors"].append(f"/api/gps failed: {code} {text[:200]}")
 
-    if post_pi_data_doc:
-        # Poora snapshot JSON — same keys as reading + deviceId copy for queries inside payload
-        payload = dict(reading)
-        payload["deviceId"] = mid
-        ok2, code2, text2 = post_pi_data(mid, payload, doc_type="gps", timeout=timeout)
-        out["ok_pi"] = ok2
-        out["pi_status"] = code2
-        out["pi_body"] = text2[:500] if text2 else ""
-        if not ok2:
-            out["errors"].append(f"/api/pi-data failed: {code2} {text2[:200]}")
-
     return out
 
 
@@ -252,47 +240,6 @@ def post_hmi32_state(
     }
 
     url = f"{base}/api/hmi32/history"
-    data = json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            text = resp.read().decode("utf-8", errors="replace")
-            ok = 200 <= resp.status < 300 or resp.status == 202
-            return ok, resp.status, text
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", errors="replace") if e.fp else ""
-        return False, e.code, raw
-    except urllib.error.URLError as e:
-        return False, None, str(e.reason)
-
-
-def post_pi_data(machine_id, payload, doc_type=None, timeout=10):
-    """
-    POST /api/pi-data — arbitrary JSON MongoDB mein save.
-
-    Args:
-        machine_id: machineId / device id (string)
-        payload: dict — jo DB mein `payload` field mein jayega
-        doc_type: optional category string (`type` field)
-    Returns:
-        (ok: bool, status_code: int|None, body_text: str)
-    """
-    if not isinstance(payload, dict):
-        raise TypeError("payload must be a dict")
-    mid = str(machine_id or "").strip()
-    if not mid:
-        return False, None, "machine_id is empty"
-
-    body = {"machineId": mid, "payload": payload}
-    if doc_type is not None and str(doc_type).strip():
-        body["type"] = str(doc_type).strip()
-
-    url = f"{get_backend_base()}/api/pi-data"
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         url,

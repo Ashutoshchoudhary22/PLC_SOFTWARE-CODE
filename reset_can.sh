@@ -16,7 +16,7 @@ sudo ip link set "$IF" type can bitrate "$BITRATE" restart-ms 100 loopback off
 sudo ip link set "$IF" up
 
 echo "=== $IF after reset ==="
-ip -details link show "$IF" | sed -n '1,8p'
+ip -details link show "$IF" | sed -n '1,8p' 
 
 if ip link show "$IF" | grep -q 'state DOWN'; then
   echo ""
@@ -28,7 +28,7 @@ fi
 CAN_STATE=$(ip -details link show "$IF" | sed -n 's/.*can state \([^ ]*\).*/\1/p' | head -1)
 if [ "$CAN_STATE" = "BUS-OFF" ]; then
   echo ""
-  echo "WARNING: CAN is BUS-OFF — reset again or fix wiring / STM32 ACK."
+  echo "WARNING: CAN is BUS-OFF — reset again or fix wiring / STM32 ACK." 
 fi
 
 echo ""

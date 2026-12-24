@@ -1,9 +1,11 @@
 {
-  "backendBaseUrl": "https://monitor.dynacleanindustries.com",
+  "backendBaseUrl": "http://192.168.1.72:4002",
+  "backendFallbackUrls": ["http://127.0.0.1:4002"],
   "canRequireResponse": true,
   "cameraAutoSave": true,
   "_apiEndpoint": "https://monitor.dynacleanindustries.com/api/",
-  "_localDevExample": "http://100.90.128.80:4002",
+  "_localDev": "PC IP :4002 — scripts/set_backend_local.ps1 (Windows) or set_backend_pc.sh (Pi)",
+  "_localDevExample": "http://192.168.1.72:4002",
   "_cameraVideos": "POST /api/camera-videos — deploy latest backend on production first",
   "cameraClipSec": 1,
   "_cameraClipSec": "1 = new clip to DB every second per channel (heavy); 600 = 10 min",

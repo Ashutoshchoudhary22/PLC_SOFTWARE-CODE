@@ -6,7 +6,7 @@ import urllib.parse
 import urllib.request
 
 from app.config import MACHINE_INFO_FILE, log
-from logic.backend_clinet import get_backend_base
+from logic.backend_clinet import get_backend_base, upsert_machine_info
 from logic.machine_identity import read_or_create_machine_id
 
 _CONFIG_404_BACKOFF_SEC = 600
@@ -27,16 +27,12 @@ def _read_file() -> dict:
 
 def has_password() -> bool:
     data = _read_file()
-    print(f"[DEBUG] has_password: data = {data}")
-    res = bool(str(data.get("password", "") or "").strip())
-    print(f"[DEBUG] has_password returned: {res}")
-    return res
+    return bool(str(data.get("password", "") or "").strip())
 
 
 def verify_password(entered: str) -> bool:
     data = _read_file()
-    stored = (data.get("password") or "")
-    print(f"[DEBUG] verify_password: entered = '{entered}', stored = '{stored}'")
+    stored = data.get("password") or ""
     return (entered or "") == stored
 
 
@@ -70,27 +66,27 @@ def _try_auto_register_local(local: dict, machine_id: str) -> None:
         log("Machine auto-register failed — save Machine Info on HMI manually")
 
 
-def sync_from_api() -> None:
+def sync_from_api(force: bool = False) -> bool:
     global _config_404_until
-    if time.time() < _config_404_until:
-        return
+    if not force and time.time() < _config_404_until:
+        return False
     local = _read_file()
     machine_id = (local.get("machineId") or local.get("machine_id") or "").strip()
     if not machine_id:
         machine_id = read_or_create_machine_id()
         local = {**local, "machineId": machine_id}
     if not machine_id:
-        return
+        return False
     base = get_backend_base()
     if not base:
         log("sync_from_api skipped: BACKEND URL not set (data/backend.json)")
-        return
+        return False
     try:
         url = f"{base}/api/machines/machine/{urllib.parse.quote(machine_id)}/config"
         req = urllib.request.Request(url, method="GET")
         with urllib.request.urlopen(req, timeout=5) as resp:
             if not (200 <= resp.status < 300):
-                return
+                return False
             api_data = json.loads(resp.read().decode("utf-8"))
             data = api_data
             if isinstance(api_data, dict):
@@ -116,6 +112,7 @@ def sync_from_api() -> None:
             save_local(merged)
             log("Machine info synced from API")
             _config_404_until = 0.0
+            return True
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             _config_404_until = time.time() + _CONFIG_404_BACKOFF_SEC
@@ -124,76 +121,46 @@ def sync_from_api() -> None:
                 log(
                     "sync_from_api: machine not on server — open Machine Info on HMI and Save (404, retry in 10 min)"
                 )
-            return
+            return False
         log(f"sync_from_api failed: HTTP Error {exc.code}: {exc.reason}")
     except Exception as exc:
         log(f"sync_from_api failed: {exc}")
+    return False
+
+
+def save_to_api(machine_id, client_name, location, plate, password) -> str:
+    """
+    Register or update on Monitor PLC backend (same POST/PUT flow as web Machine Info UI).
+    """
+    mid = str(machine_id or "").strip()
+    if not mid:
+        return "error"
+    pwd = password or ""
+    ok, status_code, _snippet, action = upsert_machine_info(
+        mid,
+        client_name,
+        location,
+        plate,
+        pwd,
+    )
+    local_data = {
+        "machineId": mid,
+        "clientName": str(client_name or "").strip(),
+        "location": str(location or "").strip(),
+        "vehiclePlateNo": str(plate or "").strip(),
+        "password": pwd,
+        "confirmPassword": pwd,
+    }
+    if ok:
+        save_local(local_data)
+        return "success"
+    log(f"save_to_api failed: HTTP {status_code} action={action}")
+    return "error"
 
 
 def submit_to_api(machine_id, client_name, location, plate, password) -> str:
-    api_data = {
-        "machineId": machine_id.strip(),
-        "clientName": client_name.strip(),
-        "location": location.strip(),
-        "vehiclePlateNo": plate.strip(),
-        "password": password,
-    }
-    local_data = {
-        **api_data,
-        "confirmPassword": password,
-    }
-    url = f"{get_backend_base()}/api/machines"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(api_data).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            if 200 <= resp.status < 300:
-                save_local(local_data)
-                return "success"
-        return "error"
-    except urllib.error.HTTPError as e:
-        if e.code == 400:
-            try:
-                body = e.read().decode("utf-8", errors="replace") if e.fp else ""
-                if "already" in body.lower() and "exist" in body.lower():
-                    return "duplicate"
-            except Exception:
-                pass
-        return "error"
-    except Exception as exc:
-        log(f"submitMachineInfo: {exc}")
-        return "error"
+    return save_to_api(machine_id, client_name, location, plate, password)
 
 
 def update_on_api(machine_id, client_name, location, plate, password) -> str:
-    api_data = {
-        "clientName": client_name.strip(),
-        "location": location.strip(),
-        "vehiclePlateNo": plate.strip(),
-        "password": password,
-    }
-    local_data = {
-        "machineId": machine_id.strip(),
-        **api_data,
-        "confirmPassword": password,
-    }
-    url = f"{get_backend_base()}/api/machines/machine/{urllib.parse.quote(str(machine_id))}"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(api_data).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="PUT",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            if 200 <= resp.status < 300:
-                save_local(local_data)
-                return "success"
-        return "error"
-    except Exception as exc:
-        log(f"updateMachineInfo: {exc}")
-        return "error"
+    return save_to_api(machine_id, client_name, location, plate, password)

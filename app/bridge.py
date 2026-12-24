@@ -301,7 +301,9 @@ class MachineBridge(QObject):
     commandButtonColorChanged = pyqtSignal(int, str)  # cmd, color
     commandErrorOccurred = pyqtSignal(str, str)  # (message, severity: "error" / "warning")
     notificationHistoryChanged = pyqtSignal()  # Emitted when notification history updates
-    machineInfoApiFinished = pyqtSignal(str, str)  # (operation: submit|update, result)
+    machineInfoApiFinished = pyqtSignal(str, str)  # (operation: save|submit|update, result)
+    machineInfoSynced = pyqtSignal()  # server pull OK (data written locally)
+    machineInfoSyncFinished = pyqtSignal(bool)  # always after a pull attempt (incl. user click)
     emergencyActiveChanged = pyqtSignal()
     plcCanStatusChanged = pyqtSignal()
     plcAnalogTelemetryChanged = pyqtSignal()
@@ -1175,8 +1177,24 @@ class MachineBridge(QObject):
         emergency_deactivate()
         self.emergencyActiveChanged.emit()
 
-    def _schedule_api_sync(self):
-        run_background("machine_config_sync", store.sync_from_api)
+    def _machine_config_sync_worker(self, force: bool = False):
+        ok = store.sync_from_api(force=force)
+        self.machineInfoSyncFinished.emit(ok)
+        if ok:
+            self.machineInfoSynced.emit()
+
+    def _schedule_api_sync(self, force: bool = False):
+        run_background("machine_config_sync", self._machine_config_sync_worker, force)
+
+    @pyqtSlot(bool)
+    def refreshMachineInfoFromApi(self, force=False):
+        """Pull machine info from Monitor PLC DB. force=True on sidebar open (skips 404 backoff)."""
+        self._schedule_api_sync(bool(force))
+
+    @pyqtSlot()
+    def refreshMachineInfoFromApiNow(self):
+        """QML-friendly alias: immediate pull when opening Machine Info."""
+        self.refreshMachineInfoFromApi(True)
 
     @pyqtSlot(result=int)
     def getCurrentDistance(self):
@@ -1546,10 +1564,18 @@ class MachineBridge(QObject):
         )
         return "pending"
 
+    def _save_machine_info_worker(
+        self, machine_id, client_name, location, plate, password
+    ):
+        result = store.save_to_api(
+            machine_id, client_name, location, plate, password
+        )
+        self.machineInfoApiFinished.emit("save", result)
+
     def _submit_machine_info_worker(
         self, machine_id, client_name, location, plate, password
     ):
-        result = store.submit_to_api(
+        result = store.save_to_api(
             machine_id, client_name, location, plate, password
         )
         self.machineInfoApiFinished.emit("submit", result)
@@ -1557,10 +1583,22 @@ class MachineBridge(QObject):
     def _update_machine_info_worker(
         self, machine_id, client_name, location, plate, password
     ):
-        result = store.update_on_api(
+        result = store.save_to_api(
             machine_id, client_name, location, plate, password
         )
         self.machineInfoApiFinished.emit("update", result)
+
+    @pyqtSlot(str, str, str, str, str)
+    def saveMachineInfoToApi(self, machine_id, client_name, location, plate, password):
+        run_background(
+            "save_machine_info",
+            self._save_machine_info_worker,
+            machine_id,
+            client_name,
+            location,
+            plate,
+            password,
+        )
 
     @pyqtSlot(result=int)
     def getA25Distance(self):

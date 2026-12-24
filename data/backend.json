@@ -1,5 +1,11 @@
 {
-  "backendBaseUrl": "https://monitor.dynacleanindustries.com",
+  "backendBaseUrl": "http://100.90.128.80:4002",
+  "backendFallbackUrls": [
+    "http://192.168.1.72:4002"
+  ],
+  "_networkNote": "Pi on 192.168.31.x cannot reach PC 192.168.1.x — use Tailscale (100.x) first. Copy this file to the Pi and restart HMI.",
+  "_localDevNote": "PC: Monitor plc ui/backend → npm run dev. Test from Pi: curl http://100.90.128.80:4002/api/health",
+  "_productionUrl": "https://monitor.dynacleanindustries.com",
   "canRequireResponse": false,
   "cameraAutoSave": true,
   "cameraClipSec": 120,

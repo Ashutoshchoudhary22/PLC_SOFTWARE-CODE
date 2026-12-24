@@ -69,7 +69,6 @@ def _one_tick():
                 get_machine_id(),
                 data,
                 post_api_gps=True,
-                post_pi_data_doc=True,
                 timeout=15,
             )
             row["backend"] = sync
