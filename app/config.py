@@ -194,6 +194,9 @@ def apply_backend_json_runtime_env() -> None:
       mdvrAvOffset: 1               → CH1 = stream/av1_1 (this DVR; av0 invalid)
       mdvrUser / mdvrPassword       → RTSP auth if required
       mdvrId                        → device id (labels archive clips)
+      googleMapsApiKey              → Live Map Google tiles (same as web VITE_GOOGLE_MAPS_API_KEY)
+      cameraLocalVideoMaxGb         → Pi data/video_clips cap (oldest deleted), default 10
+      cameraLocalVideoMaxMb         → same cap in MB (use if Gb key omitted)
     """
     cfg = _read_backend_config_data()
     if "cameraAutoSave" in cfg:
@@ -242,6 +245,41 @@ def apply_backend_json_runtime_env() -> None:
         os.environ["MDVR_USER"] = user
     if pwd:
         os.environ["MDVR_PASSWORD"] = pwd
+    gkey = str(
+        cfg.get("googleMapsApiKey")
+        or cfg.get("google_maps_api_key")
+        or cfg.get("viteGoogleMapsApiKey")
+        or ""
+    ).strip()
+    if gkey:
+        os.environ["GOOGLE_MAPS_API_KEY"] = gkey
+    if "cameraLocalVideoMaxGb" in cfg:
+        try:
+            gb = float(cfg.get("cameraLocalVideoMaxGb"))
+            if gb > 0:
+                os.environ["CAMERA_LOCAL_VIDEO_MAX_GB"] = str(gb)
+        except (TypeError, ValueError):
+            pass
+    elif "cameraLocalVideoMaxMb" in cfg:
+        try:
+            mb = float(cfg.get("cameraLocalVideoMaxMb"))
+            if mb > 0:
+                os.environ["CAMERA_LOCAL_VIDEO_MAX_MB"] = str(mb)
+        except (TypeError, ValueError):
+            pass
+
+
+def get_google_maps_api_key() -> str:
+    """Same key as Monitor PLC web (VITE_GOOGLE_MAPS_API_KEY)."""
+    env = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
+    if env:
+        return env
+    cfg = _read_backend_config_data()
+    return str(
+        cfg.get("googleMapsApiKey")
+        or cfg.get("google_maps_api_key")
+        or ""
+    ).strip()
 
 
 def can_require_response() -> bool:

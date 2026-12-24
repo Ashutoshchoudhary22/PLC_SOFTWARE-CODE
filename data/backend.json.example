@@ -1,5 +1,7 @@
 {
   "backendBaseUrl": "http://192.168.1.72:4002",
+  "googleMapsApiKey": "",
+  "cameraLocalVideoMaxGb": 10,
   "backendFallbackUrls": ["http://127.0.0.1:4002"],
   "canRequireResponse": true,
   "cameraAutoSave": true,

@@ -110,7 +110,8 @@ Rectangle {
                 sidebar.pageRequested("MachineInfoPage")
             }
         }
-        
+
+        /* HMI32 Monitor — hidden; telemetry shown on Operations (FRONT BRUSHES strip)
         SidebarItem {
             iconText: "📡"
             labelText: "HMI32 Monitor"
@@ -121,7 +122,9 @@ Rectangle {
             iconHover: sidebar.iconHover; text: sidebar.text
             onClicked: sidebar.pageRequested("Hmi32Monitor")
         }
+        */
 
+        /*
         SidebarItem {
             iconText: "📏"
             labelText: "A25 Sensor"
@@ -132,7 +135,7 @@ Rectangle {
             iconHover: sidebar.iconHover; text: sidebar.text
             onClicked: sidebar.pageRequested("A25Sensor")
         }
-        
+
         SidebarItem {
             iconText: "💧"
             labelText: "Water Pressure"
@@ -143,10 +146,11 @@ Rectangle {
             iconHover: sidebar.iconHover; text: sidebar.text
             onClicked: sidebar.pageRequested("WaterPressurePage")
         }
+        */
 
         SidebarItem {
             iconText: "📷"
-            labelText: "Cameras + MDVR"
+            labelText: "Camera"
             pageName: "CameraPage"
             isActive: sidebar.activeItem === "CameraPage"
             bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover

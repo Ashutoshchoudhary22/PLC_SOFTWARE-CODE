@@ -282,7 +282,11 @@ Rectangle {
                 anchors.margins: 8
                 color: "#e0e0e0"
                 font.pixelSize: 9
-                text: mapReady ? "Street map · tiles load in background" : ""
+                text: mapReady
+                    ? (gpsController.mapUsesGoogle
+                        ? "Google Maps · tiles load in background"
+                        : "Street map · tiles load in background")
+                    : ""
             }
         }
 

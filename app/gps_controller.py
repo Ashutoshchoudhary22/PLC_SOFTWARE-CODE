@@ -65,6 +65,15 @@ class GpsController(QObject):
     def mapTilesRevision(self):
         return self._map_tile_rev
 
+    @pyqtProperty(bool, constant=True)
+    def mapUsesGoogle(self):
+        try:
+            from logic.map_tile_cache import uses_google_maps_tiles
+
+            return uses_google_maps_tiles()
+        except Exception:
+            return False
+
     def _refresh(self) -> None:
         changed = False
         try:

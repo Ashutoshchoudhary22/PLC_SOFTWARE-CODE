@@ -110,7 +110,7 @@ os.environ.setdefault("CAMERA_VIDEO_DIRECT_UPLOAD", "1")
 os.environ.setdefault("CAMERA_VIDEO_UPLOAD_TIMEOUT_SEC", "900")
 os.environ.setdefault("CAMERA_VIDEO_UPLOAD_CONCURRENCY", "1")
 os.environ.setdefault("CAMERA_VIDEO_DELETE_AFTER_UPLOAD", "1")
-os.environ.setdefault("CAMERA_LOCAL_VIDEO_MAX_MB", "100")
+os.environ.setdefault("CAMERA_LOCAL_VIDEO_MAX_GB", "10")
 # Include every enabled tile even if probe was flaky (was skipping CH2/CH3)
 os.environ.setdefault("CAMERA_AUTO_SAVE_REQUIRE_PROBE", "0")
 os.environ.setdefault("CAMERA_VIDEO_CODEC", "auto")
@@ -213,10 +213,17 @@ def run():
     try:
         from logic.camera_clip_disk_quota import max_local_bytes
 
-        print(
-            f"[CONFIG] Pi local clips max: {max_local_bytes() // (1024 * 1024)} MB "
-            "(oldest deleted automatically)"
-        )
+        cap_b = max_local_bytes()
+        if cap_b >= 1024 * 1024 * 1024:
+            print(
+                f"[CONFIG] Pi local clips max: {cap_b / (1024 ** 3):.1f} GB "
+                "(oldest deleted automatically)"
+            )
+        else:
+            print(
+                f"[CONFIG] Pi local clips max: {cap_b // (1024 * 1024)} MB "
+                "(oldest deleted automatically)"
+            )
     except Exception:
         pass
 

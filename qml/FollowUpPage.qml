@@ -43,13 +43,63 @@ Rectangle {
     property bool frontUpGreenLocked: false
     property bool canUseExtractRetract: true
 
-    // PLC DA0 feedback (0–4000) from ladder — not the slider echo
+    // PLC telemetry strip (same sources as HMI32 Monitor)
+    property string plcAd0Temp: "—"
+    property string plcAd1Temp: "—"
+    property string plcD200Count: "—"
+    property string plcD200Real: "—"
+    property string plcD200Rpm: "—"
     property string plcDa0LadderValue: "—"
+    property string plcDa1LadderValue: "—"
+
+    function plcTelemetryLive(val, kind) {
+        var s = String(val || "")
+        if (s === "CAN disconnected" || s.indexOf("Waiting") >= 0 || s === "—")
+            return false
+        if (kind === "temp")
+            return s.indexOf("°C") >= 0
+        if (kind === "int")
+            return /^\d+$/.test(s)
+        if (kind === "num")
+            return /^\d+(\.\d+)?$/.test(s)
+        return s.length > 0
+    }
+
+    function frontCountLabel() {
+        if (frontUpRetractRunning)
+            return "UP " + frontUpRemainingSec + "s"
+        if (frontDownOn && !frontDownReady)
+            return "DN " + frontDownRemainingSec + "s"
+        return "—"
+    }
+
+    property var frontTelemetryRows: []
+
+    function rebuildFrontTelemetryRows() {
+        var wait = frontCountLabel()
+        frontTelemetryRows = [
+            { label: "AD0", value: plcAd0Temp, kind: "temp", w: 62 },
+            { label: "AD1", value: plcAd1Temp, kind: "temp", w: 62 },
+            { label: "D200", value: plcD200Count, kind: "int", w: 48 },
+            { label: "REAL", value: plcD200Real, kind: "num", w: 56 },
+            { label: "RPM", value: plcD200Rpm, kind: "num", w: 52 },
+            { label: "FRONT", value: wait, kind: "wait", w: 56 },
+            { label: "DA0", value: plcDa0LadderValue, kind: "int", w: 48 },
+            { label: "DA1", value: plcDa1LadderValue, kind: "int", w: 48 }
+        ]
+    }
 
     function refreshPlcDa0FromLadder() {
         if (typeof machineBridge === "undefined")
             return
+        plcAd0Temp = machineBridge.getPlcAd0TemperatureDisplay()
+        plcAd1Temp = machineBridge.getPlcAd1TemperatureDisplay()
+        plcD200Count = machineBridge.getPlcD200CountDisplay()
+        plcD200Real = machineBridge.getPlcD200RealDisplay()
+        plcD200Rpm = machineBridge.getPlcD200RpmDisplay()
         plcDa0LadderValue = machineBridge.getPlcDa0Display()
+        plcDa1LadderValue = machineBridge.getPlcDa1Display()
+        rebuildFrontTelemetryRows()
     }
 
     // Button colors - SAME machineBridge mapping
@@ -266,13 +316,27 @@ Rectangle {
         target: machineBridge
         onA25Changed: refreshA25Data()
         onPlcAnalogTelemetryChanged: page.refreshPlcDa0FromLadder()
+        onPlcCanStatusChanged: page.refreshPlcDa0FromLadder()
     }
     
     Timer {
         id: a25RefreshTimer
         interval: 200
         repeat: true
-        onTriggered: refreshA25Data()
+        onTriggered: {
+            refreshA25Data()
+            refreshPlcDa0FromLadder()
+        }
+    }
+
+    Connections {
+        target: page
+        function onFrontTimerTickChanged() { page.rebuildFrontTelemetryRows() }
+        function onFrontUpRemainingSecChanged() { page.rebuildFrontTelemetryRows() }
+        function onFrontDownRemainingSecChanged() { page.rebuildFrontTelemetryRows() }
+        function onFrontUpRetractRunningChanged() { page.rebuildFrontTelemetryRows() }
+        function onFrontDownOnChanged() { page.rebuildFrontTelemetryRows() }
+        function onFrontDownReadyChanged() { page.rebuildFrontTelemetryRows() }
     }
 
     Timer {
@@ -407,7 +471,7 @@ Rectangle {
         // ================= FRONT BRUSHES CARD =================
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 318
+            Layout.preferredHeight: 348
             radius: 7
             color: cardBg
             border.color: cyan
@@ -418,41 +482,106 @@ Rectangle {
                 anchors.fill: parent
                 spacing: 0
 
-                // Header
+                // Header + PLC telemetry (HMI32 Monitor fields)
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 45
+                    Layout.preferredHeight: 76
                     color: cardBg2
                     border.color: cyan
                     border.width: 1
 
-                    RowLayout {
+                    ColumnLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 12
-                        anchors.rightMargin: 20
-                        spacing: 10
+                        anchors.rightMargin: 12
+                        anchors.topMargin: 6
+                        anchors.bottomMargin: 6
+                        spacing: 6
 
-                        Rectangle {
-                            Layout.preferredWidth: 6
-                            Layout.preferredHeight: 20
-                            radius: 3
-                            color: cyan
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            Rectangle {
+                                Layout.preferredWidth: 6
+                                Layout.preferredHeight: 20
+                                radius: 3
+                                color: cyan
+                            }
+
+                            Text {
+                                text: "FRONT BRUSHES"
+                                color: textMain
+                                font.pixelSize: 16
+                                font.bold: true
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Text {
+                                text: "TP-2  ·  01"
+                                color: textDim
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
                         }
 
-                        Text {
-                            text: "FRONT BRUSHES"
-                            color: textMain
-                            font.pixelSize: 16
-                            font.bold: true
-                        }
+                        Flickable {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 28
+                            clip: true
+                            contentWidth: frontPlcTelemetryRow.width
+                            boundsBehavior: Flickable.StopAtBounds
 
-                        Item { Layout.fillWidth: true }
+                            Row {
+                                id: frontPlcTelemetryRow
+                                spacing: 6
+                                height: 28
 
-                        Text {
-                            text: "TP-2  ·  01"
-                            color: textDim
-                            font.pixelSize: 11
-                            font.bold: true
+                                Repeater {
+                                    model: page.frontTelemetryRows
+
+                                    delegate: Row {
+                                        spacing: 3
+                                        height: 28
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: modelData.label
+                                            color: textDim
+                                            font.pixelSize: 9
+                                            font.bold: true
+                                        }
+
+                                        Rectangle {
+                                            width: modelData.w
+                                            height: 22
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            radius: 4
+                                            color: "#0d151a"
+                                            property bool live: {
+                                                if (modelData.kind === "wait")
+                                                    return String(modelData.value) !== "—"
+                                                return page.plcTelemetryLive(modelData.value, modelData.kind)
+                                            }
+                                            border.color: live ? cyan : "#334045"
+                                            border.width: 1
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                width: parent.width - 4
+                                                elide: Text.ElideRight
+                                                horizontalAlignment: Text.AlignHCenter
+                                                text: modelData.value
+                                                color: parent.live ? cyan : textDim
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                                font.family: "monospace"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

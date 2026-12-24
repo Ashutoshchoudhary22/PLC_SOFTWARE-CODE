@@ -3,20 +3,62 @@ import os
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_ROOT = os.path.join(BASE_DIR, "data", "map_tiles")
 
-# Esri first (usually faster on fleet Wi‑Fi); OSM fallback. No API key.
-TILE_TEMPLATE = os.environ.get(
-    "MAP_TILE_URL",
-    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+_ESRI_DEFAULT = (
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
 )
-TILE_FALLBACKS = [
+_TILE_FALLBACKS_OSM = [
     "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
 ]
+
+
+def _google_maps_api_key() -> str:
+    key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        from app.config import get_google_maps_api_key
+
+        return get_google_maps_api_key()
+    except Exception:
+        return ""
+
+
+def google_tile_template() -> str:
+    """Roadmap tiles via Google Maps API key (Monitor PLC web same key)."""
+    key = _google_maps_api_key()
+    if not key:
+        return ""
+    q = urllib.parse.quote(key, safe="")
+    # lyrs=m roadmap; use MAP_GOOGLE_MAP_TYPE=s|y|h for satellite/hybrid
+    lyrs = os.environ.get("MAP_GOOGLE_MAP_TYPE", "m").strip() or "m"
+    return f"https://mt1.google.com/vt/lyrs={lyrs}&x={{x}}&y={{y}}&z={{z}}&key={q}"
+
+
+def get_tile_template() -> str:
+    explicit = os.environ.get("MAP_TILE_URL", "").strip()
+    if explicit:
+        return explicit
+    google = google_tile_template()
+    if google:
+        return google
+    return _ESRI_DEFAULT
+
+
+def get_tile_fallbacks():
+    if google_tile_template() or os.environ.get("MAP_TILE_URL", "").strip():
+        return []
+    return list(_TILE_FALLBACKS_OSM)
+
+
+def uses_google_maps_tiles() -> bool:
+    return bool(google_tile_template()) and not os.environ.get("MAP_TILE_URL", "").strip()
 USER_AGENT = os.environ.get(
     "MAP_TILE_USER_AGENT",
     "DynacleanHMI32/1.0 (fleet HMI; contact: piptrade11@gmail.com)",
@@ -53,10 +95,12 @@ def _tile_path(z: int, x: int, y: int) -> str:
     return os.path.join(d, f"{y}.png")
 
 
-def _looks_valid_png(data: bytes) -> bool:
+def _looks_valid_image(data: bytes) -> bool:
     if len(data) < 800:
         return False
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
+    is_png = data[:8] == b"\x89PNG\r\n\x1a\n"
+    is_jpeg = data[:3] == b"\xff\xd8\xff"
+    if not is_png and not is_jpeg:
         return False
     low = data[:8192].lower()
     for needle in (
@@ -73,19 +117,23 @@ def _looks_valid_png(data: bytes) -> bool:
     return True
 
 
+def _looks_valid_png(data: bytes) -> bool:
+    return _looks_valid_image(data)
+
+
 def _cached_tile_ok(path: str) -> bool:
     try:
         if not os.path.isfile(path) or os.path.getsize(path) <= 800:
             return False
         with open(path, "rb") as f:
             blob = f.read()
-        return _looks_valid_png(blob)
+        return _looks_valid_image(blob)
     except OSError:
         return False
 
 
 def _download(z: int, x: int, y: int, dest: str) -> bool:
-    templates = [TILE_TEMPLATE] + list(TILE_FALLBACKS)
+    templates = [get_tile_template()] + list(get_tile_fallbacks())
     seen = set()
     urls = []
     for t in templates:
@@ -94,11 +142,13 @@ def _download(z: int, x: int, y: int, dest: str) -> bool:
             urls.append(t.format(z=z, x=x, y=y))
     data = None
     for url in urls:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "image/png,*/*"})
+        req = urllib.request.Request(
+            url, headers={"User-Agent": USER_AGENT, "Accept": "image/png,image/jpeg,*/*"}
+        )
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_SEC) as resp:
                 chunk = resp.read()
-            if _looks_valid_png(chunk):
+            if _looks_valid_image(chunk):
                 data = chunk
                 break
         except (urllib.error.URLError, OSError, TimeoutError):

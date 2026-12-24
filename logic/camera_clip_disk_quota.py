@@ -1,4 +1,4 @@
-"""Keep on-device clip files under a size cap (default 100 MB); delete oldest first."""
+"""Keep on-device clip files under a size cap (default 10 GB); delete oldest first."""
 import os
 import threading
 import time
@@ -12,12 +12,20 @@ _LOCK = threading.Lock()
 
 
 def max_local_bytes() -> int:
-    raw_mb = os.environ.get("CAMERA_LOCAL_VIDEO_MAX_MB", "100").strip()
+    gb_raw = os.environ.get("CAMERA_LOCAL_VIDEO_MAX_GB", "").strip()
+    if gb_raw:
+        try:
+            gb = float(gb_raw)
+            gb = max(0.1, min(gb, 512.0))
+            return int(gb * 1024 * 1024 * 1024)
+        except ValueError:
+            pass
+    raw_mb = os.environ.get("CAMERA_LOCAL_VIDEO_MAX_MB", "10240").strip()
     try:
         mb = float(raw_mb)
     except ValueError:
-        mb = 100.0
-    mb = max(1.0, min(mb, 10_240.0))
+        mb = 10240.0
+    mb = max(1.0, min(mb, 524_288.0))
     return int(mb * 1024 * 1024)
 
 
@@ -92,7 +100,7 @@ def enforce_local_video_quota(
     exempt_paths: Optional[Set[str]] = None,
 ) -> Tuple[int, int]:
     """
-    Delete oldest clips until total size <= CAMERA_LOCAL_VIDEO_MAX_MB (default 100).
+    Delete oldest clips until total size <= cap (CAMERA_LOCAL_VIDEO_MAX_GB / MAX_MB).
     Returns (files_removed, bytes_after).
     """
     max_b = max_local_bytes()
@@ -124,10 +132,14 @@ def enforce_local_video_quota(
             _mark_json_missing(path)
 
         if removed:
-            mb_cap = max_b // (1024 * 1024)
-            mb_now = max(0, total // (1024 * 1024))
+            if max_b >= 1024 ** 3:
+                cap_s = f"{max_b / (1024 ** 3):.1f} GB"
+                now_s = f"{total / (1024 ** 3):.2f} GB"
+            else:
+                cap_s = f"{max_b // (1024 * 1024)} MB"
+                now_s = f"{max(0, total) // (1024 * 1024)} MB"
             print(
                 f"[CAMERA-VIDEO] Pi local storage: deleted {removed} old clip(s); "
-                f"~{mb_now} MB / {mb_cap} MB cap"
+                f"~{now_s} / {cap_s} cap"
             )
         return removed, total
