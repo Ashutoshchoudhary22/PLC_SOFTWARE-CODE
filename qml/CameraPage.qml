@@ -11,8 +11,39 @@ Rectangle {
     readonly property int localCount: cameraController.cameraCount()
     readonly property int mdvrCount: mdvrController.mdvrPortCount
     readonly property int camNamesRev: machineBridge.cameraNamesRevision
+    readonly property int enabledBncCount: {
+        var rev = camNamesRev
+        var count = localCount
+        var n = 0
+        for (var i = 1; i <= count; i++) {
+            if (rev >= 0 ? machineBridge.isBncCameraEnabled(i) : true)
+                n++
+        }
+        return n
+    }
+    readonly property int enabledMdvrCount: {
+        var rev = camNamesRev
+        var count = mdvrCount
+        var n = 0
+        for (var i = 1; i <= count; i++) {
+            if (rev >= 0 ? machineBridge.isMdvrCameraEnabled(i) : true)
+                n++
+        }
+        return n
+    }
+    // Full-screen 2-column BNC layout when 1..4 BNC cameras are visible and no MDVR camera is ticked
+    readonly property bool bncFull2x2: enabledBncCount > 0 && enabledBncCount <= 4 && enabledMdvrCount === 0
+    readonly property int bncRows: enabledBncCount <= 2 ? 1 : 2
     readonly property int tileWidth: Math.max(100, Math.floor((cameraRoot.width - 36) / 4))
     readonly property int tileHeight: Math.max(84, Math.round(tileWidth * 0.72))
+    readonly property int bncTileWidth: bncFull2x2
+        ? Math.max(160, Math.floor((cameraRoot.width - 24) / 2))
+        : tileWidth
+    readonly property int bncTileHeight: bncFull2x2
+        ? (bncRows === 1
+            ? Math.max(140, Math.floor(cameraRoot.height - 76))
+            : Math.max(120, Math.floor((cameraRoot.height - 82) / 2)))
+        : tileHeight
 
     function ensurePreviewRunning() {
         if (!cameraController.gstBlocked && !cameraController.isActive && !cameraController.isBusy)
@@ -35,7 +66,7 @@ Rectangle {
 
             Text {
                 Layout.fillWidth: true
-                text: "Cameras — BNC + MDVR"
+                text: cameraRoot.bncFull2x2 ? "Cameras — BNC" : "Cameras — BNC + MDVR"
                 color: root.iconColor
                 font.pixelSize: 18
                 font.bold: true
@@ -45,6 +76,7 @@ Rectangle {
             Text {
                 id: statusText
                 Layout.fillWidth: true
+                visible: text.length > 0
                 wrapMode: Text.WordWrap
                 color: root.accentOrange
                 font.pixelSize: 11
@@ -70,8 +102,8 @@ Rectangle {
                     model: localCount
 
                     delegate: Rectangle {
-                        width: cameraRoot.tileWidth
-                        height: cameraRoot.tileHeight
+                        width: cameraRoot.bncTileWidth
+                        height: cameraRoot.bncTileHeight
                         color: "#0a0a0a"
                         border.color: root.border
                         border.width: 1
@@ -140,12 +172,14 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
+                visible: !cameraRoot.bncFull2x2
                 color: root.border
             }
 
             // —— MDVR RTSP — 8 ports (4 columns × 2 rows) ——
             Text {
                 Layout.fillWidth: true
+                visible: !cameraRoot.bncFull2x2
                 text: mdvrController.rtspConnected
                     ? ("MDVR · " + mdvrCount + " ch · " + mdvrController.mdvrHost
                         + " · " + mdvrController.streamProfile
@@ -158,7 +192,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 84
-                visible: !mdvrController.rtspConnected || !mdvrController.isActive
+                visible: !cameraRoot.bncFull2x2 && (!mdvrController.rtspConnected || !mdvrController.isActive)
                 color: "#121212"
                 border.color: root.border
                 border.width: 1
@@ -190,7 +224,7 @@ Rectangle {
 
             Flow {
                 Layout.fillWidth: true
-                visible: mdvrController.rtspConnected && mdvrController.isActive
+                visible: !cameraRoot.bncFull2x2 && mdvrController.rtspConnected && mdvrController.isActive
                 spacing: 6
 
                 Repeater {
@@ -262,6 +296,7 @@ Rectangle {
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 8
+                visible: !cameraRoot.bncFull2x2
             }
         }
     }
