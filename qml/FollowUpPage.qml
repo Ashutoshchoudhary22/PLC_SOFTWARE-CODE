@@ -33,8 +33,9 @@ Rectangle {
     property string leftBrushMoveMode: ""
     property string rightBrushMoveMode: ""
 
-    property int frontDownTimestamp: 0
-    property int frontUpTimestamp: 0
+    // Use double/real (64-bit) — Date.now() (~1.8e12 ms) overflows 32-bit QML int!
+    property real frontDownTimestamp: 0
+    property real frontUpTimestamp: 0
     property int frontUpRemainingSec: 0
     property int frontDownRemainingSec: 0
     property int frontTimerTick: 0
@@ -43,9 +44,34 @@ Rectangle {
     property bool frontUpGreenLocked: false
     property bool canUseExtractRetract: true
 
+    // Dynamic labels for the 5 left + 5 right side arrow indicators (edited from Machine Info)
+    property int sideLabelRev: 0
+    readonly property var leftSideArrows: [
+        { key: "side_L1", def: "Left 1" },
+        { key: "side_L2", def: "Left 2" },
+        { key: "side_L3", def: "Left 3" },
+        { key: "side_L4", def: "Left 4" },
+        { key: "side_L5", def: "Left 5" }
+    ]
+    readonly property var rightSideArrows: [
+        { key: "side_R1", def: "Right 1" },
+        { key: "side_R2", def: "Right 2" },
+        { key: "side_R3", def: "Right 3" },
+        { key: "side_R4", def: "Right 4" },
+        { key: "side_R5", def: "Right 5" }
+    ]
+
+    function sideArrowLabel(key, fallbackText) {
+        var _r = sideLabelRev
+        if (typeof machineBridge !== "undefined")
+            return machineBridge.getNavLabel(key, fallbackText)
+        return fallbackText
+    }
+
     // PLC telemetry strip (same sources as HMI32 Monitor)
     property string plcAd0Temp: "—"
     property string plcAd1Temp: "—"
+    property string plcAd2Temp: "—"
     property string plcD200Count: "—"
     property string plcD200Real: "—"
     property string plcD200Rpm: "—"
@@ -58,6 +84,8 @@ Rectangle {
             return false
         if (kind === "temp")
             return s.indexOf("°C") >= 0
+        if (kind === "volt")
+            return s.indexOf("V") >= 0
         if (kind === "int")
             return /^\d+$/.test(s)
         if (kind === "num")
@@ -74,31 +102,55 @@ Rectangle {
     }
 
     property var frontTelemetryRows: []
+    property string _frontTelemetrySig: ""
+
+    function formatCompactTelemetry(val) {
+        var s = String(val || "")
+        if (s === "Waiting for PLC data" || s === "CAN disconnected" || s === "")
+            return "—"
+        return s
+    }
 
     function rebuildFrontTelemetryRows() {
         var wait = frontCountLabel()
+        var sig = [
+            plcAd0Temp, plcAd1Temp, plcAd2Temp, plcD200Count, plcD200Real,
+            plcD200Rpm, wait, plcDa0LadderValue, plcDa1LadderValue
+        ].join("|")
+        if (sig === _frontTelemetrySig)
+            return
+        _frontTelemetrySig = sig
         frontTelemetryRows = [
-            { label: "AD0", value: plcAd0Temp, kind: "temp", w: 62 },
-            { label: "AD1", value: plcAd1Temp, kind: "temp", w: 62 },
-            { label: "D200", value: plcD200Count, kind: "int", w: 48 },
-            { label: "REAL", value: plcD200Real, kind: "num", w: 56 },
-            { label: "RPM", value: plcD200Rpm, kind: "num", w: 52 },
-            { label: "FRONT", value: wait, kind: "wait", w: 56 },
-            { label: "DA0", value: plcDa0LadderValue, kind: "int", w: 48 },
-            { label: "DA1", value: plcDa1LadderValue, kind: "int", w: 48 }
+            { label: "M", value: formatCompactTelemetry(plcAd0Temp), kind: "temp", w: 62 },
+            { label: "C", value: formatCompactTelemetry(plcAd1Temp), kind: "temp", w: 62 },
+            { label: "WATER LABEL (L)", value: formatCompactTelemetry(plcAd2Temp), kind: "volt", w: 62 },
+            // { label: "D200", value: plcD200Count, kind: "int", w: 48 },
+            { label: "TOTAL SWEEPING", value: formatCompactTelemetry(plcD200Real), kind: "num", w: 56 },
+            { label: "SWEEPING SPEED(KM/H)", value: formatCompactTelemetry(plcD200Rpm), kind: "num", w: 56 },
+            { label: "SUCTION LABEL", value: formatCompactTelemetry(plcDa0LadderValue), kind: "int", w: 56 },
+            { label: "SUCTION LABEL", value: formatCompactTelemetry(plcDa1LadderValue), kind: "int", w: 56 }
         ]
     }
 
     function refreshPlcDa0FromLadder() {
         if (typeof machineBridge === "undefined")
             return
-        plcAd0Temp = machineBridge.getPlcAd0TemperatureDisplay()
-        plcAd1Temp = machineBridge.getPlcAd1TemperatureDisplay()
-        plcD200Count = machineBridge.getPlcD200CountDisplay()
-        plcD200Real = machineBridge.getPlcD200RealDisplay()
-        plcD200Rpm = machineBridge.getPlcD200RpmDisplay()
-        plcDa0LadderValue = machineBridge.getPlcDa0Display()
-        plcDa1LadderValue = machineBridge.getPlcDa1Display()
+        var ad0 = machineBridge.getPlcAd0TemperatureDisplay()
+        var ad1 = machineBridge.getPlcAd1TemperatureDisplay()
+        var ad2 = machineBridge.getPlcAd2ScaledDisplay()
+        var d200 = machineBridge.getPlcD200CountDisplay()
+        var d200r = machineBridge.getPlcD200RealDisplay()
+        var rpm = machineBridge.getPlcD200KmhDisplay()
+        var da0 = machineBridge.getPlcDa0Display()
+        var da1 = machineBridge.getPlcDa1Display()
+        if (plcAd0Temp !== ad0) plcAd0Temp = ad0
+        if (plcAd1Temp !== ad1) plcAd1Temp = ad1
+        if (plcAd2Temp !== ad2) plcAd2Temp = ad2
+        if (plcD200Count !== d200) plcD200Count = d200
+        if (plcD200Real !== d200r) plcD200Real = d200r
+        if (plcD200Rpm !== rpm) plcD200Rpm = rpm
+        if (plcDa0LadderValue !== da0) plcDa0LadderValue = da0
+        if (plcDa1LadderValue !== da1) plcDa1LadderValue = da1
         rebuildFrontTelemetryRows()
     }
 
@@ -194,13 +246,15 @@ Rectangle {
         return true
     }
 
+    // Left / Right EXTRACT & RETRACT (instant green on press, instant clear on release)
     function releaseLeftRetract() {
         if (page.leftBrushMoveMode !== "leftRetract" && !page.leftRetractPressed)
             return
         page.leftRetractPressed = false
         page.leftBrushMoveMode = ""
-        machineBridge.brushLeftRetractOff()
+        page.leftRetractButtonColor = "default"
         page.frontLeftActive = page.frontDownOn
+        machineBridge.brushLeftRetractOff()
     }
 
     function releaseLeftExtract() {
@@ -208,8 +262,9 @@ Rectangle {
             return
         page.leftExtractPressed = false
         page.leftBrushMoveMode = ""
-        machineBridge.brushLeftExtractOff()
+        page.leftExtractButtonColor = "default"
         page.frontLeftActive = page.frontDownOn
+        machineBridge.brushLeftExtractOff()
     }
 
     function releaseRightRetract() {
@@ -217,8 +272,9 @@ Rectangle {
             return
         page.rightRetractPressed = false
         page.rightBrushMoveMode = ""
-        machineBridge.brushRightRetractOff()
+        page.rightRetractButtonColor = "default"
         page.frontRightActive = page.frontDownOn
+        machineBridge.brushRightRetractOff()
     }
 
     function releaseRightExtract() {
@@ -226,8 +282,9 @@ Rectangle {
             return
         page.rightExtractPressed = false
         page.rightBrushMoveMode = ""
-        machineBridge.brushRightExtractOff()
+        page.rightExtractButtonColor = "default"
         page.frontRightActive = page.frontDownOn
+        machineBridge.brushRightExtractOff()
     }
 
     function stopLeftExtractRetractUi() {
@@ -261,35 +318,31 @@ Rectangle {
         onCommandButtonColorChanged: {
             var cmd = arguments[0]
             var color = arguments[1]
-            console.log("FollowUpPage QML color signal received cmd:", cmd, "color:", color)
 
-            if (cmd === 0x08) page.leftExtractButtonColor = color
-            else if (cmd === 0x09) page.leftRetractButtonColor = color
+            if (cmd === 0x08 && page.leftExtractButtonColor !== color) page.leftExtractButtonColor = color
+            else if (cmd === 0x09 && page.leftRetractButtonColor !== color) page.leftRetractButtonColor = color
             else if (cmd === 0x0E) {
-                if (page.frontUpGreenLocked) {
-                    page.frontUpButtonColor = "green"
-                } else {
-                    page.frontUpButtonColor = color
-                }
+                var fup = page.frontUpGreenLocked ? "green" : color
+                if (page.frontUpButtonColor !== fup) page.frontUpButtonColor = fup
             }
-            else if (cmd === 0x0F) page.frontDownButtonColor = color
-            else if (cmd === 0x0B) page.rightRetractButtonColor = color
-            else if (cmd === 0x0A) page.rightExtractButtonColor = color
+            else if (cmd === 0x0F && page.frontDownButtonColor !== color) page.frontDownButtonColor = color
+            else if (cmd === 0x0B && page.rightRetractButtonColor !== color) page.rightRetractButtonColor = color
+            else if (cmd === 0x0A && page.rightExtractButtonColor !== color) page.rightExtractButtonColor = color
             else if (cmd === 0x0C) {
-                page.rearUpButtonColor = color
-                if (color === "green") page.rearUpOn = true
-                else if (color === "default" || color === "red") page.rearUpOn = false
+                if (page.rearUpButtonColor !== color) page.rearUpButtonColor = color
+                if (color === "green" && !page.rearUpOn) page.rearUpOn = true
+                else if ((color === "default" || color === "red") && page.rearUpOn) page.rearUpOn = false
             }
             else if (cmd === 0x0D) {
-                page.rearDownButtonColor = color
+                if (page.rearDownButtonColor !== color) page.rearDownButtonColor = color
                 if (color === "green") {
-                    page.rearDownOn = true
-                    page.rearLeftActive = true
-                    page.rearRightActive = true
+                    if (!page.rearDownOn) page.rearDownOn = true
+                    if (!page.rearLeftActive) page.rearLeftActive = true
+                    if (!page.rearRightActive) page.rearRightActive = true
                 } else if (color === "default" || color === "red") {
-                    page.rearDownOn = false
-                    page.rearLeftActive = false
-                    page.rearRightActive = false
+                    if (page.rearDownOn) page.rearDownOn = false
+                    if (page.rearLeftActive) page.rearLeftActive = false
+                    if (page.rearRightActive) page.rearRightActive = false
                 }
             }
         }
@@ -306,23 +359,32 @@ Rectangle {
         page.rearDownButtonColor = machineBridge.getCommandButtonColor(0x0D)
         
         refreshA25Data()
-        a25RefreshTimer.start()
         refreshPlcDa0FromLadder()
-
-        console.log("FollowUpPage loaded. ASSETS PATH =", appController.assetsPath)
     }
     
     Connections {
         target: machineBridge
-        onA25Changed: refreshA25Data()
-        onPlcAnalogTelemetryChanged: page.refreshPlcDa0FromLadder()
-        onPlcCanStatusChanged: page.refreshPlcDa0FromLadder()
+        onA25Changed: if (page.visible) refreshA25Data()
+        onPlcAnalogTelemetryChanged: if (page.visible) page.refreshPlcDa0FromLadder()
+        onCameraNamesChanged: {
+            page.sideLabelRev += 1
+            page.refreshPlcDa0FromLadder()
+        }
+        onPlcCanStatusChanged: if (page.visible) page.refreshPlcDa0FromLadder()
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            refreshA25Data()
+            refreshPlcDa0FromLadder()
+        }
     }
     
     Timer {
         id: a25RefreshTimer
-        interval: 200
+        interval: 600
         repeat: true
+        running: page.visible
         onTriggered: {
             refreshA25Data()
             refreshPlcDa0FromLadder()
@@ -341,21 +403,27 @@ Rectangle {
 
     Timer {
         id: frontTimerDisplayTimer
-        interval: 1000
+        interval: 250
         repeat: true
         running: page.frontUpRetractRunning || (page.frontDownOn && !page.frontDownReady)
 
         onTriggered: {
-            page.frontTimerTick = page.frontTimerTick + 1
-
             if (page.frontUpRetractRunning) {
                 var upElapsed = Date.now() - page.frontUpTimestamp
-                page.frontUpRemainingSec = Math.max(0, Math.ceil((10000 - upElapsed) / 1000))
+                var upRem = Math.max(0, Math.ceil((10000 - upElapsed) / 1000))
+                if (page.frontUpRemainingSec !== upRem) {
+                    page.frontUpRemainingSec = upRem
+                    page.frontTimerTick = page.frontTimerTick + 1
+                }
             }
 
             if (page.frontDownOn && !page.frontDownReady) {
                 var downElapsed = Date.now() - page.frontDownTimestamp
-                page.frontDownRemainingSec = Math.max(0, Math.ceil((10000 - downElapsed) / 1000))
+                var downRem = Math.max(0, Math.ceil((10000 - downElapsed) / 1000))
+                if (page.frontDownRemainingSec !== downRem) {
+                    page.frontDownRemainingSec = downRem
+                    page.frontTimerTick = page.frontTimerTick + 1
+                }
             }
         }
     }
@@ -414,17 +482,14 @@ Rectangle {
 
     Timer {
         id: extractRetractTimer
-        interval: 100
+        interval: 500
         repeat: true
-        running: frontDownOn
+        running: page.visible && frontDownOn && !frontDownReady
         onTriggered: {
             var elapsed = Date.now() - frontDownTimestamp
-            if (page.frontDownOn && elapsed >= 10000) {
-                canUseExtractRetract = true
-            } else {
-                canUseExtractRetract = false
-            }
-            extractRetractWaitText.text = extractRetractWaitText.text
+            var ready = page.frontDownOn && elapsed >= 10000
+            if (canUseExtractRetract !== ready)
+                canUseExtractRetract = ready
         }
     }
 
@@ -463,10 +528,78 @@ Rectangle {
         }
     }
 
-    ColumnLayout {
+    RowLayout {
         anchors.fill: parent
-        anchors.margins: 8
-        spacing: 18
+        anchors.margins: 6
+        spacing: 8
+
+        // ===== LEFT 5 SIDE ARROWS (dynamic labels) =====
+        ColumnLayout {
+            Layout.preferredWidth: 82
+            Layout.maximumWidth: 82
+            Layout.fillHeight: true
+            spacing: 8
+
+            Repeater {
+                model: page.leftSideArrows
+
+                delegate: Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 6
+                    color: cardBg
+                    border.color: "#1a3a52"
+                    border.width: 1
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 4
+                        spacing: 2
+
+                        Item { Layout.fillHeight: true }
+
+                        Canvas {
+                            Layout.alignment: Qt.AlignHCenter
+                            width: 28
+                            height: 22
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                ctx.reset()
+                                ctx.beginPath()
+                                ctx.moveTo(width - 4, 3)
+                                ctx.lineTo(4, height / 2)
+                                ctx.lineTo(width - 4, height - 3)
+                                ctx.closePath()
+                                ctx.fillStyle = cyan
+                                ctx.fill()
+                                ctx.lineWidth = 1.5
+                                ctx.strokeStyle = "#ffffff"
+                                ctx.stroke()
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: page.sideArrowLabel(modelData.key, modelData.def)
+                            color: textMain
+                            font.pixelSize: 10
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+
+                        Item { Layout.fillHeight: true }
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 10
 
         // ================= FRONT BRUSHES CARD =================
         Rectangle {
@@ -635,8 +768,11 @@ Rectangle {
                                         return
                                     page.leftBrushMoveMode = "leftRetract"
                                     page.leftRetractPressed = true
-                                    machineBridge.brushLeftRetractOn()
+                                    page.leftExtractPressed = false
+                                    page.leftExtractButtonColor = "default"
+                                    page.leftRetractButtonColor = "green"
                                     page.frontLeftActive = true
+                                    machineBridge.brushLeftRetractOn()
                                 }
 
                                 onReleased: page.releaseLeftRetract()
@@ -674,8 +810,11 @@ Rectangle {
                                         return
                                     page.leftBrushMoveMode = "leftExtract"
                                     page.leftExtractPressed = true
-                                    machineBridge.brushLeftExtractOn()
+                                    page.leftRetractPressed = false
+                                    page.leftRetractButtonColor = "default"
+                                    page.leftExtractButtonColor = "green"
                                     page.frontLeftActive = true
+                                    machineBridge.brushLeftExtractOn()
                                 }
 
                                 onReleased: page.releaseLeftExtract()
@@ -789,8 +928,6 @@ Rectangle {
                                 }
 
                                 onClicked: {
-                                    console.log("FRONT UP clicked -> UP YELLOW + RETRACT GREEN 10 sec")
-
                                     // agar UP already green hai to OFF
                                     if (page.frontUpOn && !page.frontUpRetractRunning) {
                                         page.frontUpOn = false
@@ -800,25 +937,24 @@ Rectangle {
                                         return
                                     }
 
-                                    // DOWN off
-                                    if (page.frontDownOn) {
-                                        page.frontDownOn = false
-                                        page.frontDownButtonColor = "default"
-                                        machineBridge.brushDownOff()
-                                    }
+                                    // Always send DOWN off (Y001 OFF) on every UP click — never gate on cached UI bool
+                                    page.frontDownOn = false
+                                    page.frontDownButtonColor = "default"
+                                    machineBridge.brushDownOff()
 
                                     // UP ko 10 sec ke liye YELLOW dikhana hai
                                     page.frontUpGreenLocked = false
                                     page.frontUpOn = true
                                     page.frontUpButtonColor = "default"
 
-                                    // UP timer UI
-                                    page.frontUpTimestamp = Date.now()
-                                    page.frontUpRemainingSec = 10
-                                    page.frontTimerTick = 0
-
-                                    // retract sequence start
-                                    page.frontUpRetractRunning = true
+                                    // Start 10s retract timer only if not already running (repeated taps must NOT reset it)
+                                    var startingSeq = !page.frontUpRetractRunning
+                                    if (startingSeq) {
+                                        page.frontUpTimestamp = Date.now()
+                                        page.frontUpRemainingSec = 10
+                                        page.frontTimerTick = 0
+                                        page.frontUpRetractRunning = true
+                                    }
                                     page.canUseExtractRetract = false
 
                                     // extract force OFF
@@ -832,6 +968,10 @@ Rectangle {
                                     page.rightBrushMoveMode = "rightRetract"
                                     page.leftRetractPressed = true
                                     page.rightRetractPressed = true
+                                    page.leftExtractButtonColor = "default"
+                                    page.rightExtractButtonColor = "default"
+                                    page.leftRetractButtonColor = "green"
+                                    page.rightRetractButtonColor = "green"
 
                                     page.frontLeftActive = true
                                     page.frontRightActive = true
@@ -840,7 +980,9 @@ Rectangle {
                                     machineBridge.brushLeftRightOn()
                                     machineBridge.brushRightRightOn()
 
-                                    frontUpRetractTimer.restart()
+                                    if (startingSeq) {
+                                        frontUpRetractTimer.restart()
+                                    }
                                 }
                             }
 
@@ -1073,8 +1215,11 @@ Rectangle {
                                         return
                                     page.rightBrushMoveMode = "rightRetract"
                                     page.rightRetractPressed = true
-                                    machineBridge.brushRightRetractOn()
+                                    page.rightExtractPressed = false
+                                    page.rightExtractButtonColor = "default"
+                                    page.rightRetractButtonColor = "green"
                                     page.frontRightActive = true
+                                    machineBridge.brushRightRetractOn()
                                 }
 
                                 onReleased: page.releaseRightRetract()
@@ -1112,8 +1257,11 @@ Rectangle {
                                         return
                                     page.rightBrushMoveMode = "rightExtract"
                                     page.rightExtractPressed = true
-                                    machineBridge.brushRightExtractOn()
+                                    page.rightRetractPressed = false
+                                    page.rightRetractButtonColor = "default"
+                                    page.rightExtractButtonColor = "green"
                                     page.frontRightActive = true
+                                    machineBridge.brushRightExtractOn()
                                 }
 
                                 onReleased: page.releaseRightExtract()
@@ -1128,7 +1276,7 @@ Rectangle {
         // ================= SUCTION SPEED CARD =================
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 190
+            Layout.preferredHeight: 142
             radius: 7
             color: cardBg
             border.color: cyan
@@ -1141,7 +1289,7 @@ Rectangle {
 
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 45
+                    Layout.preferredHeight: 34
                     color: cardBg2
                     border.color: cyan
                     border.width: 1
@@ -1182,13 +1330,13 @@ Rectangle {
                     Layout.fillHeight: true
                     Layout.leftMargin: 12
                     Layout.rightMargin: 28
-                    Layout.topMargin: 12
-                    Layout.bottomMargin: 10
-                    spacing: 35
+                    Layout.topMargin: 6
+                    Layout.bottomMargin: 6
+                    spacing: 28
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 14
+                        spacing: 6
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -1234,7 +1382,7 @@ Rectangle {
                             value: 0
                             enabled: true
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 46
+                            Layout.preferredHeight: 36
 
                             function da0UiFromSlider() {
                                 var speed = Math.round(value)
@@ -1247,7 +1395,6 @@ Rectangle {
                             function sendSuctionSpeed(forceSend) {
                                 var speed = Math.round(value)
                                 var da0Ui = da0UiFromSlider()
-                                console.log("FollowUpPage suction raw %:", speed, "→ PLC setpoint:", da0Ui)
                                 machineBridge.setPlcSuctionDa0(da0Ui, da0Ui === 0 || forceSend === true)
 
                                 if (speed >= 5) {
@@ -1261,9 +1408,14 @@ Rectangle {
                             }
 
                             property int lastSentRawSpeed: -1
+                            property int lastGaugeMapped: -1
 
                             onValueChanged: {
-                                suctionGauge.requestPaint()
+                                var mapped = page.mappedSuctionValue(value)
+                                if (mapped !== lastGaugeMapped) {
+                                    lastGaugeMapped = mapped
+                                    suctionGauge.requestPaint()
+                                }
 
                                 var rawSpeed = Math.round(value)
 
@@ -1271,10 +1423,6 @@ Rectangle {
                                     lastSentRawSpeed = rawSpeed
                                     sendSuctionSpeed()
                                 }
-                            }
-
-                            onMoved: {
-                                sendSuctionSpeed()
                             }
 
                             onPressedChanged: {
@@ -1334,8 +1482,8 @@ Rectangle {
                     }
 
                     Item {
-                        Layout.preferredWidth: 150
-                        Layout.preferredHeight: 118
+                        Layout.preferredWidth: 130
+                        Layout.preferredHeight: 90
 
                         Canvas {
                             id: suctionGauge
@@ -1347,7 +1495,7 @@ Rectangle {
 
                                 var cx = width / 2
                                 var cy = height - 8
-                                var r = 58
+                                var r = 44
                                 var start = Math.PI
                                 var end = Math.PI * 2
                                 var val = page.mappedSuctionValue(suctionSlider.value)
@@ -1660,6 +1808,70 @@ Rectangle {
                 Qt.callLater(function() {
                     appController.showError("Test Warning Message — this is a test warning popup!", "warning")
                 }, 1000)
+            }
+        }
+        }
+
+        // ===== RIGHT 5 SIDE ARROWS (dynamic labels) =====
+        ColumnLayout {
+            Layout.preferredWidth: 82
+            Layout.maximumWidth: 82
+            Layout.fillHeight: true
+            spacing: 8
+
+            Repeater {
+                model: page.rightSideArrows
+
+                delegate: Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 6
+                    color: cardBg
+                    border.color: "#1a3a52"
+                    border.width: 1
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 4
+                        spacing: 2
+
+                        Item { Layout.fillHeight: true }
+
+                        Canvas {
+                            Layout.alignment: Qt.AlignHCenter
+                            width: 28
+                            height: 22
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                ctx.reset()
+                                ctx.beginPath()
+                                ctx.moveTo(4, 3)
+                                ctx.lineTo(width - 4, height / 2)
+                                ctx.lineTo(4, height - 3)
+                                ctx.closePath()
+                                ctx.fillStyle = cyan
+                                ctx.fill()
+                                ctx.lineWidth = 1.5
+                                ctx.strokeStyle = "#ffffff"
+                                ctx.stroke()
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: page.sideArrowLabel(modelData.key, modelData.def)
+                            color: textMain
+                            font.pixelSize: 10
+                            font.bold: true
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+
+                        Item { Layout.fillHeight: true }
+                    }
+                }
             }
         }
     }

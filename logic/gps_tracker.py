@@ -30,7 +30,7 @@ _last_fix_log: Optional[tuple] = None
 _last_fix_log_time = 0.0
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TRACK_JSON = os.path.join(BASE_DIR, "data", "gps_track.json")
+TRACK_JSON = os.path.join(BASE_DIR, "data", "gps_data", "gps_track.json")
 
 
 def _serial_port() -> str:
@@ -77,7 +77,7 @@ def get_track_points(limit: int = 500) -> List[Dict[str, Any]]:
 
 
 def _load_track_file_unlocked() -> None:
-    """Restore in-memory track from data/gps_track.json after HMI restart."""
+    """Restore in-memory track from data/gps_data/gps_track.json after HMI restart."""
     if not os.path.isfile(TRACK_JSON):
         return
     try:
@@ -258,18 +258,18 @@ def _reader_loop() -> None:
                     _poll_modem_fix_if_due()
                     gga = _parser.last_gga
                     if gga:
-                        sats = int(gga.get("satellites") or 0)
-                        sats = max(sats, int(_parser.satellites_in_view or 0))
+                        used = int(gga.get("satellites") or 0)
+                        in_view = int(_parser.satellites_in_view or 0)
                         fq = int(gga.get("fix_quality") or 0)
                         with _lock:
-                            _nmea_satellites = sats
+                            _nmea_satellites = used
                             _nmea_fix_quality = fq
-                            if fq > 0 and sats >= 3:
-                                _status = f"tracking on {port} — fix soon ({sats} satellites)"
-                            elif sats > 0:
+                            if fq > 0 and used >= 3:
+                                _status = f"tracking on {port} — fix soon ({used} used / {in_view} in view)"
+                            elif in_view > 0 or used > 0:
                                 _status = (
-                                    f"tracking on {port} — GNSS on, "
-                                    f"{sats} satellites (fix pending)"
+                                    f"tracking on {port} — no fix yet "
+                                    f"({used} used / {in_view} in view)"
                                 )
                             else:
                                 _status = (

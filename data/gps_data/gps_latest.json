@@ -1,0 +1,18 @@
+{
+  "recorded_at": "2026-12-25T12:15:56.003696Z",
+  "fix_valid": false,
+  "latitude": null,
+  "longitude": null,
+  "timestamp": "2026-12-25T12:15:56.004128Z",
+  "machine_id": "pi-d2f571cc6a",
+  "backend": {
+    "ok_gps": false,
+    "errors": [
+      "latitude/longitude missing"
+    ]
+  },
+  "speed_kmh": null,
+  "altitude": null,
+  "satellites": 1,
+  "status": "tracking on /dev/ttyUSB1 \u2014 no fix yet (0 used / 1 in view)"
+}

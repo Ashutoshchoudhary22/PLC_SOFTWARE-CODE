@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "date": "25-12-2026",
+  "updated_at": "2026-12-25T11:58:34Z",
+  "clips": [
+    {
+      "id": "006a274354f94354",
+      "localFile": "/tmp/tmpcfu0zuyw_mdvr_remux.mp4",
+      "filename": "tmpcfu0zuyw_mdvr_remux.mp4",
+      "machineId": "pi-d2f571cc6a",
+      "title": "211529 MDVR1 tmpcfu0zuyw_mdvr_remux.mp4",
+      "cameraChannel": "MDVR1",
+      "durationSec": 120.0,
+      "mimeType": "video/mp4",
+      "sizeBytes": 1294520,
+      "createdAt": "2026-12-25T11:58:29Z",
+      "uploadStatus": "failed",
+      "serverId": null,
+      "uploadError": "missing local file",
+      "uploadedAt": null,
+      "source": "mdvr"
+    }
+  ]
+}

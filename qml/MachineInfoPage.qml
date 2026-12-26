@@ -176,32 +176,93 @@ Rectangle {
         spacing: 20
 
         // Header
-        Column {
-            Layout.alignment: Qt.AlignHCenter
-            spacing: 8
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 92
 
-            Text {
-                text: "MACHINE INFO"
-                color: root.iconColor
-                font.pixelSize: 28
-                font.bold: true
-                horizontalAlignment: Text.AlignHCenter
+            Column {
+                anchors.centerIn: parent
+                spacing: 8
+
+                Text {
+                    text: "MACHINE INFO"
+                    color: root.iconColor
+                    font.pixelSize: 28
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+
+                Rectangle {
+                    width: 180
+                    height: 3
+                    color: root.iconColor
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+
+                Text {
+                    text: "Machine ID is this device's login. HMI password locks this page and matches the Monitor PLC web UI. Changes save to the database and sync both ways."
+                    color: root.textDim
+                    font.pixelSize: 14
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    width: 560
+                }
             }
 
-            Rectangle {
-                width: 180
-                height: 3
-                color: root.iconColor
-                anchors.horizontalCenter: parent.horizontalCenter
+            Button {
+                id: headerNamesBtn
+                anchors.right: settingsBtn.left
+                anchors.rightMargin: 10
+                anchors.top: parent.top
+                width: 52
+                height: 52
+                visible: page.unlocked || !machineBridge.hasMachinePasswordSet()
+                ToolTip.visible: hovered
+                ToolTip.text: "Side Arrow Names"
+                background: Rectangle {
+                    color: headerNamesBtn.pressed ? root.bgCardHover : root.btnBg
+                    border.color: root.borderHover
+                    border.width: 2
+                    radius: 6
+                }
+                contentItem: Item {
+                    NavIcon {
+                        anchors.centerIn: parent
+                        width: 24
+                        height: 24
+                        iconName: "edit"
+                        strokeColor: root.iconColor
+                    }
+                }
+                onClicked: appController.showPage("HeaderSettingsPage")
             }
 
-            Text {
-                text: "Machine ID is this device's login. HMI password locks this page and matches the Monitor PLC web UI. Changes save to the database and sync both ways."
-                color: root.textDim
-                font.pixelSize: 14
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                width: 560
+            Button {
+                id: settingsBtn
+                anchors.right: parent.right
+                anchors.top: parent.top
+                width: 52
+                height: 52
+                visible: page.unlocked || !machineBridge.hasMachinePasswordSet()
+                ToolTip.visible: hovered
+                ToolTip.text: "Camera Settings"
+                background: Rectangle {
+                    color: settingsBtn.pressed ? root.bgCardHover : root.btnBg
+                    border.color: root.borderHover
+                    border.width: 2
+                    radius: 6
+                }
+                contentItem: Item {
+                    NavIcon {
+                        anchors.centerIn: parent
+                        width: 26
+                        height: 26
+                        iconName: "gear"
+                        strokeColor: root.iconColor
+                    }
+                }
+                onClicked: appController.showPage("CameraSettingsPage")
             }
         }
 
@@ -483,40 +544,26 @@ Rectangle {
                         color: page.statusColor
                         font.pixelSize: 11
                     }
-                }
-            }
-        }
-
-        // Back Button
-        Item {
-            Layout.preferredHeight: 80
-            Layout.alignment: Qt.AlignHCenter
-
-            Rectangle {
-                anchors.centerIn: parent
-                color: root.borderHover
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    color: "transparent"
 
                     Button {
-                        anchors.fill: parent
-                        text: "←  BACK TO MAIN"
+                        text: appController.isFullscreen ? "LOG OUT" : "LOG IN"
+                        Layout.preferredWidth: 140
+                        Layout.preferredHeight: 56
                         font.pixelSize: 13
                         font.bold: true
                         background: Rectangle {
-                            color: parent.hovered ? root.bgCard : root.bg
+                            color: parent.hovered ? root.bgCardActive : root.btnBg
+                            border.color: root.borderHover
+                            border.width: 1
                         }
                         contentItem: Text {
                             text: parent.text
-                            color: root.iconColor
+                            color: root.text
                             font: parent.font
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
-                        onClicked: appController.showPage("FollowUpPage")
+                        onClicked: appController.isFullscreen ? appController.logout() : appController.loginFullscreen()
                     }
                 }
             }

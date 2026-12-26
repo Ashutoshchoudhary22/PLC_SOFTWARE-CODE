@@ -1,0 +1,110 @@
+{
+  "date": "30-10-2026",
+  "notifications": [
+    {
+      "timestamp": "2026-10-30 21:42:20",
+      "message": "VACUUM RELAY: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:30:43",
+      "message": "VACUUM RELAY: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:30:40",
+      "message": "SWEEPING: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:30:39",
+      "message": "LITTER: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:30:37",
+      "message": "RB UP: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:30:33",
+      "message": "JET SPRAY: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:25:06",
+      "message": "SWEEPING: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:25:02",
+      "message": "LITTER: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:24:59",
+      "message": "JET SPRAY: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:07:09",
+      "message": "JET SPRAY: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:06:38",
+      "message": "LITTER: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:06:35",
+      "message": "RB DOWN: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 21:05:44",
+      "message": "RB UP: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 20:54:22",
+      "message": "LITTER: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 20:54:20",
+      "message": "JET SPRAY: Failed to send JET SPRAY ON",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 20:54:17",
+      "message": "LITTER: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 20:53:52",
+      "message": "LITTER: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 20:53:48",
+      "message": "LITTER: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 20:53:44",
+      "message": "RB UP: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 20:53:32",
+      "message": "RB DOWN: CAN Network Down - No Response",
+      "severity": "error"
+    },
+    {
+      "timestamp": "2026-10-30 20:53:29",
+      "message": "RB UP: CAN Network Down - No Response",
+      "severity": "error"
+    }
+  ]
+}

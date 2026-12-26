@@ -10,6 +10,9 @@ Rectangle {
 
     readonly property int localCount: cameraController.cameraCount()
     readonly property int mdvrCount: mdvrController.mdvrPortCount
+    readonly property int camNamesRev: machineBridge.cameraNamesRevision
+    readonly property int tileWidth: Math.max(100, Math.floor((cameraRoot.width - 36) / 4))
+    readonly property int tileHeight: Math.max(84, Math.round(tileWidth * 0.72))
 
     function ensurePreviewRunning() {
         if (!cameraController.gstBlocked && !cameraController.isActive && !cameraController.isBusy)
@@ -59,19 +62,16 @@ Rectangle {
                 font.pixelSize: 11
             }
 
-            GridLayout {
+            Flow {
                 Layout.fillWidth: true
-                columns: 4
-                columnSpacing: 6
-                rowSpacing: 6
+                spacing: 6
 
                 Repeater {
                     model: localCount
 
                     delegate: Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: (cameraRoot.width - 40) / 4
-                        Layout.preferredHeight: 130
+                        width: cameraRoot.tileWidth
+                        height: cameraRoot.tileHeight
                         color: "#0a0a0a"
                         border.color: root.border
                         border.width: 1
@@ -79,8 +79,10 @@ Rectangle {
                         clip: true
 
                         property int camId: index + 1
+                        property bool camVisible: cameraRoot.camNamesRev >= 0 ? machineBridge.isBncCameraEnabled(camId) : true
                         property bool streamOn: cameraController.streamEnabled(camId)
                         property bool hasSignal: cameraController.channelProbeOk(camId)
+                        visible: camVisible
 
                         Rectangle {
                             anchors.left: parent.left
@@ -95,7 +97,7 @@ Rectangle {
                                 color: root.text
                                 font.pixelSize: 9
                                 elide: Text.ElideRight
-                                text: "BNC " + camId
+                                text: cameraRoot.camNamesRev >= 0 ? machineBridge.getBncCameraName(camId) : ("BNC " + camId)
                             }
                         }
 
@@ -127,7 +129,9 @@ Rectangle {
                             color: root.textDim
                             font.pixelSize: 10
                             horizontalAlignment: Text.AlignHCenter
-                            text: cameraController.isActive && !hasSignal ? "No signal" : "BNC " + camId
+                            text: cameraController.isActive && !hasSignal
+                                ? "No signal"
+                                : (cameraRoot.camNamesRev >= 0 ? machineBridge.getBncCameraName(camId) : ("BNC " + camId))
                         }
                     }
                 }
@@ -142,26 +146,59 @@ Rectangle {
             // —— MDVR RTSP — 8 ports (4 columns × 2 rows) ——
             Text {
                 Layout.fillWidth: true
-                text: "MDVR · " + mdvrCount + " ch · " + mdvrController.mdvrHost
-                    + " · " + mdvrController.streamProfile
-                    + " (stream/av1…av" + mdvrCount + "_1)"
-                color: root.textDim
+                text: mdvrController.rtspConnected
+                    ? ("MDVR · " + mdvrCount + " ch · " + mdvrController.mdvrHost
+                        + " · " + mdvrController.streamProfile
+                        + " (stream/av1…av" + mdvrCount + "_1)")
+                    : ("MDVR · RTSP not connected (" + mdvrController.mdvrHost + ")")
+                color: mdvrController.rtspConnected ? root.textDim : root.accentOrange
                 font.pixelSize: 11
             }
 
-            GridLayout {
+            Rectangle {
                 Layout.fillWidth: true
-                columns: 4
-                columnSpacing: 6
-                rowSpacing: 6
+                Layout.preferredHeight: 84
+                visible: !mdvrController.rtspConnected || !mdvrController.isActive
+                color: "#121212"
+                border.color: root.border
+                border.width: 1
+                radius: 4
+
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    spacing: 6
+
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        color: root.textDim
+                        font.pixelSize: 12
+                        horizontalAlignment: Text.AlignHCenter
+                        text: mdvrController.isBusy
+                            ? "Checking RTSP connection…"
+                            : "RTSP not connected — cameras hidden"
+                    }
+
+                    Button {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredHeight: 28
+                        visible: !mdvrController.isBusy
+                        text: "Retry RTSP"
+                        onClicked: mdvrController.startAll()
+                    }
+                }
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                visible: mdvrController.rtspConnected && mdvrController.isActive
+                spacing: 6
 
                 Repeater {
                     model: mdvrCount
 
                     delegate: Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: (cameraRoot.width - 40) / 4
-                        Layout.preferredHeight: mdvrCount > 4 ? 110 : 130
+                        width: cameraRoot.tileWidth
+                        height: cameraRoot.tileHeight
                         color: "#0a0a0a"
                         border.color: "#2a4a62"
                         border.width: 1
@@ -169,8 +206,10 @@ Rectangle {
                         clip: true
 
                         property int camId: index + 1
+                        property bool camVisible: cameraRoot.camNamesRev >= 0 ? machineBridge.isMdvrCameraEnabled(camId) : true
                         property bool streamOn: mdvrController.streamEnabled(camId)
                         property bool hasSignal: mdvrController.channelProbeOk(camId)
+                        visible: camVisible
 
                         Rectangle {
                             anchors.left: parent.left
@@ -185,15 +224,15 @@ Rectangle {
                                 color: root.text
                                 font.pixelSize: 9
                                 elide: Text.ElideRight
-                                text: "MDVR " + camId + "  " + mdvrController.streamUrl(camId)
+                                text: cameraRoot.camNamesRev >= 0 ? machineBridge.getMdvrCameraName(camId) : ("MDVR " + camId)
                             }
                         }
 
                         Loader {
                             anchors.fill: parent
                             anchors.topMargin: 22
-                            // All 8 ports: try stream even if probe failed on empty BNC
-                            active: mdvrController.isActive && streamOn
+                            // Show stream only when RTSP is connected
+                            active: mdvrController.rtspConnected && mdvrController.isActive && streamOn
                             sourceComponent: Component {
                                 MdvrVideo {
                                     channelId: camId
@@ -209,11 +248,12 @@ Rectangle {
                         Text {
                             anchors.centerIn: parent
                             anchors.verticalCenterOffset: 8
-                            visible: !mdvrController.isActive || !streamOn
+                            visible: !mdvrController.rtspConnected || !mdvrController.isActive || !streamOn
                             color: root.textDim
                             font.pixelSize: 10
                             horizontalAlignment: Text.AlignHCenter
-                            text: "MDVR " + camId + (hasSignal ? "" : " (trying…)")
+                            text: (cameraRoot.camNamesRev >= 0 ? machineBridge.getMdvrCameraName(camId) : ("MDVR " + camId))
+                                + (hasSignal ? "" : " (trying…)")
                         }
                     }
                 }

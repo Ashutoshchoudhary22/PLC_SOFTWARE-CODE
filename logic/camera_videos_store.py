@@ -1,5 +1,5 @@
 """
-Local index: data/camera_videos.json — clips register here first, then sync to server MongoDB.
+Local index: data/camera_data/camera_videos.json — clips register here first, then sync to server MongoDB.
 """
 import json
 import os
@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STORE_PATH = os.path.join(BASE_DIR, "data", "camera_videos.json")
+CAMERA_DATA_DIR = os.path.join(BASE_DIR, "data", "camera_data")
+STORE_PATH = os.path.join(CAMERA_DATA_DIR, "camera_videos.json")
 
 _LOCK = threading.Lock()
 
@@ -31,7 +32,7 @@ def _atomic_write(path: str, obj: Any) -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     text = json.dumps(obj, indent=2, ensure_ascii=False)
     d = os.path.dirname(path) or "."
-    fd, tmp = tempfile.mkstemp(prefix="camvid_", suffix=".json", dir=d, text=True)
+    fd, tmp = tempfile.mkstemp(prefix=".camvid_tmp_", suffix=".tmp", dir=d, text=True)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
@@ -48,9 +49,51 @@ def _empty_store() -> dict:
     return {"version": 1, "updated_at": _utc_now(), "clips": []}
 
 
+def _sync_daily_clips_unlocked(clips: List[dict]) -> None:
+    """Mirror clips into day-wise data/camera_data/cameraDD-MM-YYYY.json files (merged by id)."""
+    from logic.daily_json_store import daily_json_path, load_json_safe, parse_date_obj
+
+    grouped: Dict[str, Tuple[datetime, List[dict]]] = {}
+    for row in clips or []:
+        if not isinstance(row, dict):
+            continue
+        dt = parse_date_obj(row.get("createdAt"))
+        key = dt.strftime("%d-%m-%Y")
+        grouped.setdefault(key, (dt, []))[1].append(row)
+
+    for key, (dt, day_clips) in grouped.items():
+        path = daily_json_path("camera_data", "camera", dt)
+        existing = load_json_safe(path, {})
+        existing_clips = existing.get("clips") if isinstance(existing, dict) else []
+        if not isinstance(existing_clips, list):
+            existing_clips = []
+        merged_by_id: Dict[str, dict] = {}
+        order: List[str] = []
+        for item in existing_clips:
+            if isinstance(item, dict) and item.get("id"):
+                cid = str(item["id"])
+                merged_by_id[cid] = item
+                order.append(cid)
+        for item in day_clips:
+            cid = str(item.get("id") or "")
+            if not cid:
+                continue
+            if cid not in merged_by_id:
+                order.append(cid)
+            merged_by_id[cid] = item
+        payload = {
+            "version": 1,
+            "date": key,
+            "updated_at": _utc_now(),
+            "clips": [merged_by_id[cid] for cid in order],
+        }
+        _atomic_write(path, payload)
+
+
 def ensure_store_file() -> str:
-    """Create empty data/camera_videos.json if missing (Pi index before DB upload)."""
+    """Create empty data/camera_data/camera_videos.json and data/camera_data/ if missing."""
     os.makedirs(os.path.dirname(STORE_PATH), exist_ok=True)
+    os.makedirs(CAMERA_DATA_DIR, exist_ok=True)
     if not os.path.isfile(STORE_PATH):
         save_store(_empty_store())
         print(f"[CONFIG] Camera clips JSON index: {STORE_PATH}")
@@ -81,6 +124,10 @@ def save_store(data: dict) -> None:
         data = dict(data)
         data["updated_at"] = _utc_now()
         _atomic_write(STORE_PATH, data)
+        try:
+            _sync_daily_clips_unlocked(data.get("clips") or [])
+        except Exception as exc:
+            print(f"[CAMERA-VIDEO] Daily JSON save failed: {exc}")
 
 
 def _mime_for_path(path: str) -> str:

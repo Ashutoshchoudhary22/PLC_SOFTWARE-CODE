@@ -22,21 +22,21 @@ Rectangle {
         var on = (color === "green")
         var off = (color === "default" || color === "red")
         if (cmd === 0x06) {
-            page.gateOpenButtonColor = color
-            if (on) page.gateOpenState = true
-            else if (off) page.gateOpenState = false
+            if (page.gateOpenButtonColor !== color) page.gateOpenButtonColor = color
+            if (on && !page.gateOpenState) page.gateOpenState = true
+            else if (off && page.gateOpenState) page.gateOpenState = false
         } else if (cmd === 0x07) {
-            page.gateCloseButtonColor = color
-            if (on) page.gateCloseState = true
-            else if (off) page.gateCloseState = false
+            if (page.gateCloseButtonColor !== color) page.gateCloseButtonColor = color
+            if (on && !page.gateCloseState) page.gateCloseState = true
+            else if (off && page.gateCloseState) page.gateCloseState = false
         } else if (cmd === 0x04) {
-            page.dumpUpButtonColor = color
-            if (on) page.dumpUpState = true
-            else if (off) page.dumpUpState = false
+            if (page.dumpUpButtonColor !== color) page.dumpUpButtonColor = color
+            if (on && !page.dumpUpState) page.dumpUpState = true
+            else if (off && page.dumpUpState) page.dumpUpState = false
         } else if (cmd === 0x05) {
-            page.dumpDownButtonColor = color
-            if (on) page.dumpDownState = true
-            else if (off) page.dumpDownState = false
+            if (page.dumpDownButtonColor !== color) page.dumpDownButtonColor = color
+            if (on && !page.dumpDownState) page.dumpDownState = true
+            else if (off && page.dumpDownState) page.dumpDownState = false
         }
     }
 
@@ -189,38 +189,6 @@ Rectangle {
                         }
                     }
                 }
-            }
-        }
-
-        // Back button
-        Item {
-            Layout.preferredHeight: 60  // Match other pages
-            Layout.fillWidth: true
-
-            Button {
-                anchors.centerIn: parent
-                width: 200  // Match other pages
-                height: 45  // Match other pages
-                text: "← BACK TO MAIN"
-                font.pixelSize: 12  // Match other pages
-                font.bold: true
-
-                background: Rectangle {
-                    color: parent.pressed ? root.bgCardHover : root.bg
-                    border.color: root.borderHover
-                    border.width: 2
-                    radius: 4
-                }
-
-                contentItem: Text {
-                    text: parent.text
-                    color: root.iconColor
-                    font: parent.font
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                onClicked: appController.showPage("FollowUpPage")
             }
         }
     }

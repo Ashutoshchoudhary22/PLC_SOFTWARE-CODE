@@ -108,10 +108,10 @@ def _parse_rmc(line: str) -> Dict[str, Any]:
 
 
 def _parse_gsv_total(line: str) -> Optional[int]:
-    """Satellites in view from $GxGSV field 4."""
+    """Satellites in view from $GxGSV field 3 (after talker/msg_count/msg_num)."""
     if "GSV" not in line:
         return None
-    total = _parse_int(_find_comma_field(line, 4))
+    total = _parse_int(_find_comma_field(line, 3))
     return total if total is not None and total > 0 else None
 
 
@@ -136,12 +136,14 @@ class GpsCodeParser:
         self.last_gga: Dict[str, Any] = {}
         self.last_rmc: Dict[str, Any] = {}
         self.satellites_in_view: int = 0
+        self._gsv_by_talker: Dict[str, int] = {}
 
     def reset(self) -> None:
         self._line_buf = ""
         self.last_gga = {}
         self.last_rmc = {}
         self.satellites_in_view = 0
+        self._gsv_by_talker = {}
 
     def calc_gps_info(self, data: bytes) -> None:
         if not data:
@@ -164,8 +166,10 @@ class GpsCodeParser:
             self.last_rmc = _parse_rmc(line)
         elif kind == "GSV":
             total = _parse_gsv_total(line)
-            if total is not None:
-                self.satellites_in_view = max(self.satellites_in_view, total)
+            if total is not None and len(line) >= 6:
+                talker = line[1:3]
+                self._gsv_by_talker[talker] = total
+                self.satellites_in_view = sum(self._gsv_by_talker.values())
 
     def merged_fix(self) -> Optional[Dict[str, Any]]:
         gga = self.last_gga

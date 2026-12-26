@@ -32,6 +32,7 @@ Rectangle {
     // Actual sensor voltage
     property real pa0Voltage: (pa0AdcValue / 4095.0) * adcRefVoltage * voltageDividerScale
 
+    property real pressureMultiplier: 1.0
     property real pa0PressureMPa: 0.0
     property real pa0WaterHeightCm: 0.0
 
@@ -39,14 +40,19 @@ Rectangle {
         // Sensor range:
         // 0.52V = 0 MPa
         // 4.50V = 0.1 MPa
+        var mult = (typeof machineBridge !== "undefined") ? machineBridge.getPressureMultiplier() : 1.0
+        if (!isFinite(mult) || mult <= 0) mult = 1.0
+        pressureMultiplier = mult
 
+        var baseMPa = 0.0
         if (pa0Voltage <= 0.52) {
-            pa0PressureMPa = 0.0
+            baseMPa = 0.0
         } else if (pa0Voltage >= 4.5) {
-            pa0PressureMPa = 0.1
+            baseMPa = 0.1
         } else {
-            pa0PressureMPa = (pa0Voltage - 0.52) * (0.1 / (4.5 - 0.52))
+            baseMPa = (pa0Voltage - 0.52) * (0.1 / (4.5 - 0.52))
         }
+        pa0PressureMPa = baseMPa * pressureMultiplier
 
         // P = rho * g * h
         // h = P / (rho * g)
@@ -86,6 +92,8 @@ Rectangle {
 
     Connections {
         target: machineBridge
+
+        onCameraNamesChanged: refreshData()
 
         onPa0AdcChanged: {
             pa0AdcValue = arguments[0]

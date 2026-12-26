@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CFG="$ROOT/data/backend.json"
 TS_IP="${1:-100.90.128.80}"
 LAN_IP="${2:-192.168.1.72}"
-PORT="${3:-4002}"
+PORT="${3:-9002}"
 
 mkdir -p "$ROOT/data"
 cat > "$CFG" <<EOF

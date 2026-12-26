@@ -3,7 +3,7 @@ Node PLC backend (MySQL) par data bhejne ke helpers (urllib — extra dependency
 Environment:
   BACKEND_BASE_URL — override
   data/backend.json — { "backendBaseUrl": "https://monitor.dynacleanindustries.com" }
-  Local dev example: "http://<pc-ip>:4002"
+  Local dev example: "http://<pc-ip>:9002"
 """
 import json
 import os
@@ -84,6 +84,32 @@ def get_gps_latest(device_id, timeout=10):
 def get_gps_device_ids(timeout=10):
     """GET /api/gps/devices — jitne bhi deviceId DB mein hain."""
     ok, code, parsed, _ = _get_json("/api/gps/devices", timeout=timeout)
+    return ok, code, parsed
+
+
+def get_plan_vs_actual_for_machine(
+    machine_id, plan_date=None, from_date=None, to_date=None, timeout=10
+):
+    """
+    GET /api/sweeping/plan-vs-actual/machine/:machineId — HMI Live Map ke liye
+    planned polylines + actual GPS track (single date ya fromDate/toDate range).
+    """
+    mid = str(machine_id or "").strip()
+    if not mid:
+        return False, None, {"success": False, "message": "machine_id is empty"}
+    query = {}
+    if from_date or to_date:
+        if from_date:
+            query["fromDate"] = str(from_date).strip()
+        if to_date:
+            query["toDate"] = str(to_date).strip()
+    elif plan_date:
+        query["planDate"] = str(plan_date).strip()
+    ok, code, parsed, _ = _get_json(
+        f"/api/sweeping/plan-vs-actual/machine/{quote(mid, safe='')}",
+        query=query or None,
+        timeout=timeout,
+    )
     return ok, code, parsed
 
 

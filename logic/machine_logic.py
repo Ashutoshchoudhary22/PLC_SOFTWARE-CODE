@@ -11,8 +11,8 @@ from hardware.can_sender import can_send, set_plc_suction_da0_ui, set_plc_da1_ui
 
 # Runtime tracking (shared across all Machine instances)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUNTIME_FILE = os.path.join(BASE_DIR, "data", "runtime.json")
-SESSIONS_FILE = os.path.join(BASE_DIR, "data", "suction_sessions.json")
+RUNTIME_FILE = os.path.join(BASE_DIR, "data", "runtime_data", "runtime.json")
+SESSIONS_FILE = os.path.join(BASE_DIR, "data", "suction_data", "suction_sessions.json")
 MACHINE_INFO_FILE = os.path.join(BASE_DIR, "data", "machine_info.json")
 def _production_run_log_url():
     """Node API — same base as get_backend_base() (logic.backend_clinet)."""
@@ -182,20 +182,27 @@ def _send_can(cmd: int, state: int, force: bool = False):
 
 
 def _plc_front_brush_down(turn_on: bool) -> None:
-    """Y001 FB DOWN — do not rely on 0x200 mirror only."""
-    _plc_rear_y("Y001", turn_on)
+    """Y001 FB DOWN — double-pulse both ON and OFF so Coolmay D800 latch never drops FB UP."""
+    try:
+        from hardware.coolmay_plc import send_plc_digital_output
+
+        send_plc_digital_output("Y001", turn_on)
+        time.sleep(0.03)
+        send_plc_digital_output("Y001", turn_on)
+    except Exception as exc:
+        print(f"[PLC] Y001 {'ON' if turn_on else 'OFF'}: {exc}")
 
 
 def _plc_exclusive_outputs(*, litter_on: bool) -> None:
     try:
-        from hardware.coolmay_plc import send_plc_digital_output
-
         if litter_on:
-            send_plc_digital_output("Y011", False)
-            send_plc_digital_output("Y010", True)
+            _plc_output_y("Y011", False)
+            time.sleep(0.06)
+            _plc_output_y("Y010", True)
         else:
-            send_plc_digital_output("Y010", False)
-            send_plc_digital_output("Y011", True)
+            _plc_output_y("Y010", False)
+            time.sleep(0.06)
+            _plc_output_y("Y011", True)
     except Exception as exc:
         print(f"[PLC] litter/sweep exclusive: {exc}")
 
@@ -256,13 +263,13 @@ def _plc_rear_y(y_id: str, turn_on: bool) -> None:
 
 
 def _plc_output_y(y_id: str, turn_on: bool) -> None:
-    """Y004–Y007 etc. via CAN map; double-pulse ON for Coolmay D800 latch."""
+    """PLC digital output via CAN 0x102 map; double-pulse ON/OFF with short gap for Coolmay D800 latch."""
     try:
         from hardware.coolmay_plc import send_plc_digital_output
 
         send_plc_digital_output(y_id, turn_on)
-        if turn_on:
-            send_plc_digital_output(y_id, turn_on)
+        time.sleep(0.025)
+        send_plc_digital_output(y_id, turn_on)
     except Exception as exc:
         print(f"[PLC] {y_id} {'ON' if turn_on else 'OFF'}: {exc}")
 
@@ -340,7 +347,7 @@ def _load_runtime():
 
 
 def _save_runtime():
-    """Save suction runtime to file."""
+    """Save suction runtime to file and day-wise data/runtime_data/runtimeDD-MM-YYYY.json."""
     global _suction_total_seconds, _suction_start_time, _pa0_fan_start_time, _daily_seconds
     try:
         total = _suction_total_seconds
@@ -355,6 +362,19 @@ def _save_runtime():
         os.makedirs(os.path.dirname(RUNTIME_FILE), exist_ok=True)
         with open(RUNTIME_FILE, "w") as f:
             json.dump(data, f, indent=2)
+        try:
+            from logic.daily_json_store import atomic_write_json, daily_json_path
+
+            now_dt = datetime.now()
+            today_iso = now_dt.strftime("%Y-%m-%d")
+            day_payload = {
+                "date": today_iso,
+                "daily_seconds": float(_daily_seconds.get(today_iso, 0.0)),
+                "suction_total_seconds": total,
+            }
+            atomic_write_json(daily_json_path("runtime_data", "runtime", now_dt), day_payload)
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -375,11 +395,25 @@ def _load_sessions():
 
 
 def _save_sessions():
-    """Persist per-cycle suction sessions to file."""
+    """Persist per-cycle suction sessions to file and day-wise data/suction_data/suctionDD-MM-YYYY.json."""
     try:
         os.makedirs(os.path.dirname(SESSIONS_FILE), exist_ok=True)
         with open(SESSIONS_FILE, "w") as f:
             json.dump(_suction_sessions, f, indent=2)
+        try:
+            from logic.daily_json_store import atomic_write_json, daily_json_path, parse_date_obj
+
+            grouped = {}
+            for s in _suction_sessions:
+                if not isinstance(s, dict):
+                    continue
+                dt = parse_date_obj(s.get("date"))
+                key = dt.strftime("%d-%m-%Y")
+                grouped.setdefault(key, (dt, []))[1].append(s)
+            for dt, items in grouped.values():
+                atomic_write_json(daily_json_path("suction_data", "suction", dt), items)
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -737,12 +771,14 @@ class Machine:
         global _suction_start_time, _suction_sessions, _litter_state
         self._accrue_pa0_fan_only_if_running()
         self._turn_off_sweeping_for_litter()
-        # print(f"LITTER PICKER ON{relay_log('LITTER_ON')}")
+        time.sleep(0.06)
         self._litter_relay_line_on()
-        _send_can(0x10, 1)
+        # force=True so repeated presses always send CAN 0x200 + PLC 0x102;
+        # follow with double-pulse Y010 ON for Coolmay D800 latch reliability.
+        _send_can(0x10, 1, force=True)
+        _plc_output_y("Y010", True)
         _can_states[0x10] = 1
         _can_states[0x11] = 0
-        _plc_exclusive_outputs(litter_on=True)
         _litter_state = True
         if _suction_start_time is None:
             _suction_start_time = time.time()
@@ -766,9 +802,10 @@ class Machine:
 
     def litter_picker_off(self):
         global _suction_total_seconds, _suction_start_time, _daily_seconds, _suction_sessions, _litter_state
-        # print(f"LITTER PICKER OFF{relay_log('LITTER_ON')}")
         self._litter_relay_line_off()
-        _send_can(0x10, 0)
+        _send_can(0x10, 0, force=True)
+        _plc_output_y("Y010", False)
+        _can_states[0x10] = 0
         _litter_state = False
         if _suction_start_time is not None:
             delta = time.time() - _suction_start_time
@@ -809,9 +846,9 @@ class Machine:
     # ===== SUCTION MOTOR (MCP 0x26 PA0 PWM only — e.g. follow-up slider) =====
     def suction_on(self):
         global _pa0_fan_start_time
-        # print(f"SUCTION ON{relay_log('SUCTION')}")
         hw.SUCTION.on()
-        _send_can(0x01, 1)
+        _send_can(0x01, 1, force=True)
+        _plc_output_y("Y025", True)
         if _pa0_fan_start_time is None:
             _pa0_fan_start_time = time.time()
 
@@ -824,10 +861,10 @@ class Machine:
 
     def suction_off(self):
         global _pa0_fan_start_time, _suction_total_seconds, _daily_seconds
-        # print(f"SUCTION OFF{relay_log('SUCTION')}")
         self.suction_set_da0_ui(0, force=True)
         hw.SUCTION.off()
         _send_can(0x01, 0, force=True)
+        _plc_output_y("Y025", False)
         if _pa0_fan_start_time is not None:
             delta = time.time() - _pa0_fan_start_time
             _pa0_fan_start_time = None
@@ -850,25 +887,25 @@ class Machine:
 
     # ===== JET =====
     def jet_on(self):
-        # print(f"JET ON{relay_log('JET')}")
         hw.JET.on()
-        _send_can(0x02, 1)
+        _send_can(0x02, 1, force=True)
+        _plc_output_y("Y021", True)
 
     def jet_off(self):
-        # print(f"JET OFF{relay_log('JET')}")
         hw.JET.off()
         _send_can(0x02, 0, force=True)
+        _plc_output_y("Y021", False)
 
     # ===== BRUSH SPRAY =====
     def spray_on(self):
-        # print(f"SPRAY ON{relay_log('BRUSH_SPRAY')}")
         hw.BRUSH_SPRAY.on()
-        _send_can(0x03, 1)
+        _send_can(0x03, 1, force=True)
+        _plc_output_y("Y022", True)
 
     def spray_off(self):
-        # print(f"SPRAY OFF{relay_log('BRUSH_SPRAY')}")
         hw.BRUSH_SPRAY.off()
         _send_can(0x03, 0, force=True)
+        _plc_output_y("Y022", False)
 
     # ===== VACUUM SYSTEM (independent of sweeping) =====
     def vacuum_on(self):
@@ -881,31 +918,34 @@ class Machine:
 
     # ===== FILTER CLEAN → PLC Y027 / Y030 / Y031 (no STM32 0x12–0x14) =====
     def _plc_filter_all_off(self) -> None:
-        _plc_rear_y("Y027", False)
-        _plc_rear_y("Y030", False)
-        _plc_rear_y("Y031", False)
+        _plc_output_y("Y027", False)
+        _plc_output_y("Y030", False)
+        _plc_output_y("Y031", False)
 
     def filter_clean_phase_purge(self):
         """Y027 FCA OPEN on; Y030/Y031 off — 5s purge on HMI."""
-        _plc_rear_y("Y030", False)
-        _plc_rear_y("Y031", False)
-        _plc_rear_y("Y027", True)
+        _plc_output_y("Y030", False)
+        _plc_output_y("Y031", False)
+        time.sleep(0.05)
+        _plc_output_y("Y027", True)
 
     def filter_clean_phase_motor(self):
         """Y031 FILTER MOTOR on; Y027 off."""
-        _plc_rear_y("Y027", False)
-        _plc_rear_y("Y030", False)
-        _plc_rear_y("Y031", True)
+        _plc_output_y("Y027", False)
+        _plc_output_y("Y030", False)
+        time.sleep(0.05)
+        _plc_output_y("Y031", True)
 
     def filter_clean_phase_user_stopped(self):
         """Y031 off; Y030 FCA CLOSE on."""
-        _plc_rear_y("Y027", False)
-        _plc_rear_y("Y031", False)
-        _plc_rear_y("Y030", True)
+        _plc_output_y("Y027", False)
+        _plc_output_y("Y031", False)
+        time.sleep(0.05)
+        _plc_output_y("Y030", True)
 
     def filter_clean_phase_finish(self):
         """Y030 close off."""
-        _plc_rear_y("Y030", False)
+        _plc_output_y("Y030", False)
 
     def filter_clean_off(self):
         """Master reset — all filter PLC outputs off."""
@@ -916,81 +956,82 @@ class Machine:
         global _sweeping_state
         self._stop_litter_picker_before_starting_sweeping()
         _notify_litter_forced_off_ui()
-        # print(f"AUTO SWEEPING ON{relay_log('SWEEP_ON')}")
+        time.sleep(0.06)
         self._sweep_relay_line_on()
-        _send_can(0x11, 1)
+        # force=True so repeated presses always send CAN 0x200 + PLC 0x102;
+        # follow with double-pulse Y011 ON for Coolmay D800 latch reliability.
+        _send_can(0x11, 1, force=True)
+        _plc_output_y("Y011", True)
         _can_states[0x11] = 1
         _can_states[0x10] = 0
-        _plc_exclusive_outputs(litter_on=False)
         _sweeping_state = True
 
     def auto_sweeping_off(self):
         global _sweeping_state
-        # print(f"AUTO SWEEPING OFF{relay_log('SWEEP_ON')}")
         self._sweep_relay_line_off()
-        _send_can(0x11, 0)
+        _send_can(0x11, 0, force=True)
+        _plc_output_y("Y011", False)
+        _can_states[0x11] = 0
         _sweeping_state = False
 
     # ===== DUMP MOMENTARY =====
     def dump_up_on(self):
-        # print(f"DUMP UP ON{relay_log('DUMP_UP')}")
-        _plc_rear_y("Y015", False)
-        _plc_rear_y("Y014", True)
+        _plc_output_y("Y015", False)
+        _can_states[0x05] = 0
+        time.sleep(0.04)
         hw.DUMP_UP.on()
+        _plc_output_y("Y014", True)
         _send_can(0x04, 1, force=True)
 
     def dump_up_off(self):
-        # print(f"DUMP UP OFF{relay_log('DUMP_UP')}")
         hw.DUMP_UP.off()
-        _plc_rear_y("Y014", False)
+        _plc_output_y("Y014", False)
         _send_can(0x04, 0, force=True)
 
     def dump_down_on(self):
-        # print(f"DUMP DOWN ON{relay_log('DUMP_DOWN')}")
-        _plc_rear_y("Y014", False)
-        _plc_rear_y("Y015", True)
+        _plc_output_y("Y014", False)
+        _can_states[0x04] = 0
+        time.sleep(0.04)
         hw.DUMP_DOWN.on()
+        _plc_output_y("Y015", True)
         _send_can(0x05, 1, force=True)
 
     def dump_down_off(self):
-        # print(f"DUMP DOWN OFF{relay_log('DUMP_DOWN')}")
         hw.DUMP_DOWN.off()
-        _plc_rear_y("Y015", False)
+        _plc_output_y("Y015", False)
         _send_can(0x05, 0, force=True)
 
     def dump_left_on(self):
-        # print(f"DUMP LEFT ON{relay_log('DUMP_LEFT')}")
         hw.DUMP_LEFT.on()
 
     def dump_left_off(self):
-        # print(f"DUMP LEFT OFF{relay_log('DUMP_LEFT')}")
         hw.DUMP_LEFT.off()
 
     # ===== GATE MOMENTARY =====
     def gate_open_on(self):
-        # print(f"GATE OPEN ON{relay_log('GATE_OPEN')}")
-        _plc_rear_y("Y013", False)
-        _plc_rear_y("Y012", True)
+        _plc_output_y("Y013", False)
+        _can_states[0x07] = 0
+        time.sleep(0.04)
         hw.GATE_OPEN.on()
+        _plc_output_y("Y012", True)
         _send_can(0x06, 1, force=True)
 
     def gate_open_off(self):
-        # print(f"GATE OPEN OFF{relay_log('GATE_OPEN')}")
         hw.GATE_OPEN.off()
-        _plc_rear_y("Y012", False)
+        _plc_output_y("Y012", False)
         _send_can(0x06, 0, force=True)
 
     def gate_close_on(self):
-        # print(f"GATE CLOSE ON{relay_log('GATE_CLOSE')}")
-        _plc_rear_y("Y012", False)
-        _plc_rear_y("Y013", True)
+        _plc_output_y("Y012", False)
+        _can_states[0x06] = 0
+        time.sleep(0.04)
         hw.GATE_CLOSE.on()
+        _plc_output_y("Y013", True)
         _send_can(0x07, 1, force=True)
 
     def gate_close_off(self):
-        # print(f"GATE CLOSE OFF{relay_log('GATE_CLOSE')}")
         hw.GATE_CLOSE.off()
-        _plc_rear_y("Y013", False)
+        _plc_output_y("Y013", False)
         _send_can(0x07, 0, force=True)
 
     # ===== BRUSH UP / DOWN (Front) — print opposite OFF first, then commanded ON =====
@@ -1007,10 +1048,10 @@ class Machine:
 
     def brush_up(self):
         global _front_up_state, _front_down_state
-        # print(f"BRUSH DOWN OFF (Front){relay_log('FRONT_DOWN')}")
         hw.FRONT_DOWN.off()
         _front_down_state = False
         _plc_front_brush_down(False)
+        time.sleep(0.05)
         hw.FRONT_UP.on()
         _send_can(0x0E, 1, force=True)
         _can_states[0x0F] = 0
@@ -1074,16 +1115,18 @@ class Machine:
             hw.REAR_UP.off()
             _send_can(0x0C, 0, force=True)
 
-    # ===== LEFT EXTRACT / RETRACT — opposite OFF print first, then ON =====
+    # ===== LEFT EXTRACT / RETRACT — opposite OFF first (only sleep if opposite was ON), then ON =====
     def brush_left_extract_on(self):
         """One machine-queue job: retract off then extract on (PLC + CAN)."""
         global _left_extend_state, _left_retract_state
+        was_retract = bool(_left_retract_state)
         hw.LEFT_RETRACT.off()
         _left_retract_state = False
-        _plc_output_y("Y005", False)
-        _send_can(0x09, 0, force=True)
-        _can_states[0x09] = 0
-        time.sleep(0.06)
+        if was_retract:
+            _plc_output_y("Y005", False)
+            _send_can(0x09, 0, force=True)
+            _can_states[0x09] = 0
+            time.sleep(0.02)
         hw.LEFT_EXTEND.on()
         _plc_output_y("Y004", True)
         _send_can(0x08, 1, force=True)
@@ -1098,12 +1141,14 @@ class Machine:
 
     def brush_left_retract_on(self):
         global _left_extend_state, _left_retract_state
+        was_extend = bool(_left_extend_state)
         hw.LEFT_EXTEND.off()
         _left_extend_state = False
-        _plc_output_y("Y004", False)
-        _send_can(0x08, 0, force=True)
-        _can_states[0x08] = 0
-        time.sleep(0.06)
+        if was_extend:
+            _plc_output_y("Y004", False)
+            _send_can(0x08, 0, force=True)
+            _can_states[0x08] = 0
+            time.sleep(0.02)
         hw.LEFT_RETRACT.on()
         _plc_output_y("Y005", True)
         _send_can(0x09, 1, force=True)
@@ -1128,15 +1173,17 @@ class Machine:
     def brush_left_right_off(self):
         self.brush_left_retract_off()
 
-    # ===== RIGHT EXTRACT / RETRACT — opposite OFF print first, then ON =====
+    # ===== RIGHT EXTRACT / RETRACT — opposite OFF first (only sleep if opposite was ON), then ON =====
     def brush_right_extract_on(self):
         global _right_extend_state, _right_retract_state
+        was_retract = bool(_right_retract_state)
         hw.RIGHT_RETRACT.off()
         _right_retract_state = False
-        _plc_output_y("Y007", False)
-        _send_can(0x0B, 0, force=True)
-        _can_states[0x0B] = 0
-        time.sleep(0.06)
+        if was_retract:
+            _plc_output_y("Y007", False)
+            _send_can(0x0B, 0, force=True)
+            _can_states[0x0B] = 0
+            time.sleep(0.02)
         hw.RIGHT_EXTEND.on()
         _plc_output_y("Y006", True)
         _send_can(0x0A, 1, force=True)
@@ -1151,12 +1198,14 @@ class Machine:
 
     def brush_right_retract_on(self):
         global _right_extend_state, _right_retract_state
+        was_extend = bool(_right_extend_state)
         hw.RIGHT_EXTEND.off()
         _right_extend_state = False
-        _plc_output_y("Y006", False)
-        _send_can(0x0A, 0, force=True)
-        _can_states[0x0A] = 0
-        time.sleep(0.06)
+        if was_extend:
+            _plc_output_y("Y006", False)
+            _send_can(0x0A, 0, force=True)
+            _can_states[0x0A] = 0
+            time.sleep(0.02)
         hw.RIGHT_RETRACT.on()
         _plc_output_y("Y007", True)
         _send_can(0x0B, 1, force=True)

@@ -43,41 +43,40 @@ Rectangle {
         onCommandButtonColorChanged: {
             var cmd = arguments[0]
             var color = arguments[1]
-            console.log("SweeperControlsPage QML color signal received cmd:", cmd, "color:", color)
             if (cmd === 0x10) {
-                page.litterButtonColor = color
-                if (color === "green") page.litterState = true
-                else if (color === "default" || color === "red") page.litterState = false
+                if (page.litterButtonColor !== color) page.litterButtonColor = color
+                if (color === "green" && !page.litterState) page.litterState = true
+                else if ((color === "default" || color === "red") && page.litterState) page.litterState = false
             }
             else if (cmd === 0x11) {
-                page.sweepingButtonColor = color
-                if (color === "green") page.sweepingState = true
-                else if (color === "default" || color === "red") page.sweepingState = false
+                if (page.sweepingButtonColor !== color) page.sweepingButtonColor = color
+                if (color === "green" && !page.sweepingState) page.sweepingState = true
+                else if ((color === "default" || color === "red") && page.sweepingState) page.sweepingState = false
             }
             else if (cmd === 0x02) {
-                page.jetButtonColor = color
-                if (color === "green")
+                if (page.jetButtonColor !== color) page.jetButtonColor = color
+                if (color === "green" && !page.jetState)
                     page.jetState = true
-                else if (color === "default" || color === "red")
+                else if ((color === "default" || color === "red") && page.jetState)
                     page.jetState = false
             }
             else if (cmd === 0x03) {
-                page.sprayButtonColor = color
-                if (color === "green")
+                if (page.sprayButtonColor !== color) page.sprayButtonColor = color
+                if (color === "green" && !page.sprayState)
                     page.sprayState = true
-                else if (color === "default" || color === "red")
+                else if ((color === "default" || color === "red") && page.sprayState)
                     page.sprayState = false
             }
             else if (cmd === 0x01) {
-                page.suctionButtonColor = color
-                if (color === "green")
+                if (page.suctionButtonColor !== color) page.suctionButtonColor = color
+                if (color === "green" && !page.suctionState)
                     page.suctionState = true
-                else if (color === "default" || color === "red")
+                else if ((color === "default" || color === "red") && page.suctionState)
                     page.suctionState = false
             }
-            else if (cmd === 0x12) page.fcaOpenButtonColor = color
-            else if (cmd === 0x13) page.fcaCloseButtonColor = color
-            else if (cmd === 0x14) page.filterMotorButtonColor = color
+            else if (cmd === 0x12 && page.fcaOpenButtonColor !== color) page.fcaOpenButtonColor = color
+            else if (cmd === 0x13 && page.fcaCloseButtonColor !== color) page.fcaCloseButtonColor = color
+            else if (cmd === 0x14 && page.filterMotorButtonColor !== color) page.filterMotorButtonColor = color
         }
     }
     
@@ -258,37 +257,6 @@ Rectangle {
                 }
             }
         }
-
-        Item {
-            Layout.preferredHeight: 60
-            Layout.fillWidth: true
-
-            Button {
-                anchors.centerIn: parent
-                width: 200
-                height: 45
-                text: "←  BACK TO MAIN"
-                font.pixelSize: 12
-                font.bold: true
-
-                background: Rectangle {
-                    color: parent.pressed ? root.bgCardHover : root.bg
-                    border.color: root.borderHover
-                    border.width: 2
-                    radius: 4
-                }
-
-                contentItem: Text {
-                    text: parent.text
-                    color: root.iconColor
-                    font: parent.font
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                onClicked: appController.showPage("FollowUpPage")
-            }
-        }
     }
 
     Rectangle {
@@ -359,7 +327,7 @@ Rectangle {
                     id: notificationList
                     anchors.fill: parent
                     anchors.margins: 8
-                    model: machineBridge.notificationHistoryModel
+                    model: notificationModal.visible ? machineBridge.notificationHistoryModel : null
                     spacing: 4
                     clip: true
 

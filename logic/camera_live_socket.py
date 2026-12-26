@@ -78,12 +78,19 @@ def _qimage_to_jpeg_b64(image) -> Optional[str]:
 def push_preview_frame(source: str, channel: int, image) -> None:
     """
     source: 'ahd' | 'mdvr'
-    channel: camera index (AHD 0..) or MDVR channel id (1..)
+    channel: camera index (AHD 1..) or MDVR channel id (1..)
+    Always forwards frames to Monitor UI + screenshot capture regardless of HMI tick.
     """
-    if not _enabled():
-        return
     src = str(source or "ahd").strip().lower() or "ahd"
     ch = int(channel)
+    try:
+        from logic.camera_screenshot import maybe_capture_screenshot
+
+        maybe_capture_screenshot(src, ch, image)
+    except Exception:
+        pass
+    if not _enabled():
+        return
     key = (src, ch)
     min_interval = 1.0 / _max_fps()
     now = time.monotonic()

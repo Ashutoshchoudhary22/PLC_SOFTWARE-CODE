@@ -2,7 +2,7 @@
 param(
   [string]$TailscaleIp = "",
   [string]$LanIp = "",
-  [int]$Port = 4002
+  [int]$Port = 9002
 )
 
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -45,4 +45,4 @@ Write-Host "Wrote $Cfg"
 Write-Host "  Pi primary:   $primary"
 Write-Host "  Pi fallback:  $($fallback[0])"
 Write-Host "From Pi test: curl -m 5 $primary/api/health"
-Write-Host "PC firewall:  Monitor plc ui\backend\scripts\open-firewall-4002.bat (Admin)"
+Write-Host "PC firewall:  Monitor plc ui\backend\scripts\open-firewall-9002.bat (Admin)"

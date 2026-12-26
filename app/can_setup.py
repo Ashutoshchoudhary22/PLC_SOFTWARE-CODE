@@ -38,8 +38,8 @@ def can_link_is_up(ifname: Optional[str] = None) -> bool:
     if sys.platform != "linux":
         return False
     now = time.monotonic()
-    if _link_up_cached and (now - _link_up_cache_mono) < _LINK_UP_CACHE_SEC:
-        return True
+    if (now - _link_up_cache_mono) < _LINK_UP_CACHE_SEC:
+        return _link_up_cached
     iface = ifname or CAN_INTERFACE
     try:
         r = _run(["ip", "link", "show", iface], timeout=3)
@@ -65,9 +65,9 @@ def setup_can_bus(*, force: bool = False) -> bool:
         return False
 
     now = time.monotonic()
-    if not force and can_link_is_up() and (now - _last_setup_monotonic) < _SETUP_MIN_INTERVAL_SEC:
+    if not force and (now - _last_setup_monotonic) < _SETUP_MIN_INTERVAL_SEC:
         start_can_monitor()
-        return True
+        return can_link_is_up()
 
     _last_setup_monotonic = now
     _invalidate_link_up_cache()
@@ -101,4 +101,4 @@ def setup_can_bus(*, force: bool = False) -> bool:
 def ensure_can_link_up() -> bool:
     if can_link_is_up():
         return True
-    return setup_can_bus(force=True)
+    return setup_can_bus(force=False)

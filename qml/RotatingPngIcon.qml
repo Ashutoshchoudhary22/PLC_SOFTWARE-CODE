@@ -16,10 +16,12 @@ Item {
         anchors.centerIn: parent
         width: root.iconSize
         height: root.iconSize
+        sourceSize.width: root.iconSize
+        sourceSize.height: root.iconSize
         source: root.imageSource
         fillMode: Image.PreserveAspectFit
         smooth: true
-        cache: false
+        cache: true
         asynchronous: true
 
         transform: Rotation {
@@ -34,9 +36,9 @@ Item {
             property: "angle"
             from: root.reverse ? 360 : 0
             to: root.reverse ? 0 : 360
-            duration: 450
+            duration: 600
             loops: Animation.Infinite
-            running: root.active
+            running: root.active && wheelImage.visible
         }
     }
 

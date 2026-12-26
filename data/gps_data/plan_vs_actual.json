@@ -1,0 +1,56 @@
+{
+  "hasPlan": false,
+  "machineId": "pi-d2f571cc6a",
+  "machineName": "",
+  "vehicleNumber": "",
+  "assignedProjectId": "",
+  "assignedProjectName": "",
+  "planDate": "2026-12-25",
+  "fromDate": "2026-12-25",
+  "toDate": "2026-12-25",
+  "message": "Machine is not registered in Sweeping fleet yet.",
+  "summary": {
+    "plannedKm": 0,
+    "actualKm": 0,
+    "varianceKm": 0,
+    "roadsPlanned": 0,
+    "roadsCompleted": 0,
+    "roadsPartial": 0,
+    "roadsMissed": 0
+  },
+  "plannedRoads": [],
+  "plannedPolylines": [],
+  "actualTrack": [
+    {
+      "lat": 28.594067733333336,
+      "lng": 77.02557365,
+      "recorded_at": "2026-12-25T11:57:36.000Z",
+      "speed": 0
+    },
+    {
+      "lat": 28.594067783333337,
+      "lng": 77.02557346666667,
+      "recorded_at": "2026-12-25T11:58:22.000Z",
+      "speed": 0
+    },
+    {
+      "lat": 28.594067699999997,
+      "lng": 77.02557238333334,
+      "recorded_at": "2026-12-25T11:58:48.000Z",
+      "speed": 0
+    },
+    {
+      "lat": 28.594067733333336,
+      "lng": 77.02557126666667,
+      "recorded_at": "2026-12-25T11:59:00.000Z",
+      "speed": 0
+    },
+    {
+      "lat": 28.594067650000003,
+      "lng": 77.02557048333333,
+      "recorded_at": "2026-12-25T11:59:33.000Z",
+      "speed": 0
+    }
+  ],
+  "dataSource": "live"
+}

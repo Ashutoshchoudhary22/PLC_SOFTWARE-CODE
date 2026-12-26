@@ -1,0 +1,18 @@
+[
+  {
+    "date": "2026-07-07",
+    "start": "15:20:56",
+    "stop": "15:20:56",
+    "duration_sec": 0.4829559326171875,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  },
+  {
+    "date": "2026-07-07",
+    "start": "15:22:09",
+    "stop": "15:22:09",
+    "duration_sec": 0.7122211456298828,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  }
+]

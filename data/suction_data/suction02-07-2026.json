@@ -1,0 +1,33 @@
+[
+  {
+    "date": "2026-07-02",
+    "start": "15:40:02",
+    "stop": null,
+    "duration_sec": 0.0,
+    "machine_id": "pi-00de9c0a70"
+  },
+  {
+    "date": "2026-07-02",
+    "start": "15:53:41",
+    "stop": "15:53:41",
+    "duration_sec": 0.5183265209197998,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  },
+  {
+    "date": "2026-07-02",
+    "start": "15:53:42",
+    "stop": "15:53:42",
+    "duration_sec": 0.3623979091644287,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  },
+  {
+    "date": "2026-07-02",
+    "start": "15:58:41",
+    "stop": "15:58:42",
+    "duration_sec": 0.35559892654418945,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  }
+]

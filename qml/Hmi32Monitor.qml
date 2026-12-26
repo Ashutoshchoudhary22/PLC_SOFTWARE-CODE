@@ -11,6 +11,7 @@ Rectangle {
     property var messageLog: []
     property string plcAd0Temperature: "Waiting for PLC data"
     property string plcAd1Temperature: "Waiting for PLC data"
+    property string plcAd2Temperature: "Waiting for PLC data"
     property string plcD200Count: "Waiting for PLC data"
     property string plcD200Real: "Waiting for PLC data"
     property string plcD200Rpm: "Waiting for PLC data"
@@ -96,6 +97,7 @@ Rectangle {
             return
         plcAd0Temperature = machineBridge.getPlcAd0TemperatureDisplay()
         plcAd1Temperature = machineBridge.getPlcAd1TemperatureDisplay()
+        plcAd2Temperature = machineBridge.getPlcAd2TemperatureDisplay()
         plcD200Count = machineBridge.getPlcD200CountDisplay()
         plcD200Real = machineBridge.getPlcD200RealDisplay()
         plcD200Rpm = machineBridge.getPlcD200RpmDisplay()
@@ -328,6 +330,33 @@ Rectangle {
                                 text: hmi32MonitorRoot.plcAd1Temperature
                                 color: hmi32MonitorRoot.plcAd1Temperature === "CAN disconnected" ? root.errorRed
                                        : (hmi32MonitorRoot.plcAd1Temperature.indexOf("°C") >= 0 ? root.iconColor : root.textDim)
+                                font.pixelSize: 22
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "AD2 0-5 V"
+                            color: root.textDim
+                            font.pixelSize: 14
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 52
+                            color: "#0a1a2a"
+                            border.color: hmi32MonitorRoot.plcAd2Temperature.indexOf("V") >= 0
+                                     ? root.accentGreen : root.borderHover
+                            border.width: 2
+                            radius: 4
+                            Text {
+                                anchors.centerIn: parent
+                                text: hmi32MonitorRoot.plcAd2Temperature
+                                color: hmi32MonitorRoot.plcAd2Temperature === "CAN disconnected" ? root.errorRed
+                                       : (hmi32MonitorRoot.plcAd2Temperature.indexOf("V") >= 0 ? root.iconColor : root.textDim)
                                 font.pixelSize: 22
                                 font.bold: true
                             }

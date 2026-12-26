@@ -42,9 +42,10 @@ CAN_ID_A25_SENSOR = 0x203
 CAN_ID_SUCTION_ANALOG = 0x204
 CAN_ID_PA0_ANALOG = 0x205
 try:
-    from hardware.plc_telemetry import PLC_D14_CAN_ID, PLC_TELEMETRY_CAN_ID
+    from hardware.plc_telemetry import PLC_AD2_CAN_ID, PLC_D14_CAN_ID, PLC_TELEMETRY_CAN_ID
 except ImportError:
     PLC_TELEMETRY_CAN_ID = 0x105
+    PLC_AD2_CAN_ID = 0x106
     PLC_D14_CAN_ID = 0x103
 _RECV_CAN_IDS = (
     CAN_ID_DISTANCE,
@@ -53,6 +54,7 @@ _RECV_CAN_IDS = (
     CAN_ID_SUCTION_ANALOG,
     CAN_ID_PA0_ANALOG,
     PLC_TELEMETRY_CAN_ID,
+    PLC_AD2_CAN_ID,
     PLC_D14_CAN_ID,
 )
 def _build_recv_can_filters():
@@ -715,7 +717,11 @@ def _can_receiver():
             is_ext = bool(getattr(msg, "is_extended_id", False))
             dlc = int(getattr(msg, "dlc", len(msg.data)))
             data_bytes = list(msg.data)
-            if std_id in (int(PLC_TELEMETRY_CAN_ID), int(PLC_D14_CAN_ID)):
+            if std_id in (
+                int(PLC_TELEMETRY_CAN_ID),
+                int(PLC_AD2_CAN_ID),
+                int(PLC_D14_CAN_ID),
+            ):
                 if dlc > len(data_bytes):
                     data_bytes.extend([0] * (dlc - len(data_bytes)))
                 plc_meta = _dispatch_plc_telemetry_frame(data_bytes, std_id)

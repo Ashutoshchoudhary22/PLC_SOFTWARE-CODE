@@ -1,0 +1,49 @@
+[
+  {
+    "date": "2026-10-30",
+    "start": "20:53:45",
+    "stop": "20:53:48",
+    "duration_sec": 2.9750967025756836,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  },
+  {
+    "date": "2026-10-30",
+    "start": "20:53:49",
+    "stop": "20:54:13",
+    "duration_sec": 24.02862024307251,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  },
+  {
+    "date": "2026-10-30",
+    "start": "20:54:14",
+    "stop": "20:54:19",
+    "duration_sec": 4.947539329528809,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  },
+  {
+    "date": "2026-10-30",
+    "start": "21:06:35",
+    "stop": null,
+    "duration_sec": 0.0,
+    "machine_id": "pi-00de9c0a70"
+  },
+  {
+    "date": "2026-10-30",
+    "start": "21:24:57",
+    "stop": "21:24:59",
+    "duration_sec": 1.2929720878601074,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  },
+  {
+    "date": "2026-10-30",
+    "start": "21:30:35",
+    "stop": "21:30:36",
+    "duration_sec": 0.9616196155548096,
+    "machine_id": "pi-00de9c0a70",
+    "synced": true
+  }
+]

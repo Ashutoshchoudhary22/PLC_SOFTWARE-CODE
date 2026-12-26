@@ -1,4 +1,4 @@
-﻿"""
+"""
 COOLMAY CX3G PLC telemetry on CAN (standard 11-bit, 8-byte DLC).
 
 ID 0x105 default (env PLC_TELEMETRY_CAN_ID; was 0x101) — temperature + D200 count + DA0:
@@ -10,6 +10,12 @@ ID 0x105 default (env PLC_TELEMETRY_CAN_ID; was 0x101) — temperature + D200 co
 
   Until the PLC ladder is updated, a legacy 0x101 frame with two IEEE
   float32 LE temperatures is still accepted (D200 stays invalid).
+
+ID 0x106 default (env PLC_AD2_CAN_ID) — AD2 is a 0–5 V input, not PT100:
+
+  Bytes 0–1 : AD2 raw uint16 LE (D8032, 0–4095 = 0–5 V)
+  Bytes 2–7 : ignored
+  Volts = raw * PLC_AD2_VOLT_MAX / PLC_AD2_FULL_SCALE
 
 ID 0x103 — D14 block (same 4 words the old RS2 D14 K4 sent):
 
@@ -24,6 +30,7 @@ Verify:
 
 Env:
   PLC_TELEMETRY_CAN_ID=0x105
+  PLC_AD2_CAN_ID=0x106
   PLC_D14_CAN_ID=0x103
   PLC_101_WORD3=d200 | da1   (default d200 when PLC_DA1_MIRROR_DA0=1)
   PLC_D200_FROM_D14=1        (also take count from 0x103 D14 word)
@@ -53,6 +60,7 @@ def _parse_can_id(env_key: str, default: int) -> int:
 
 
 PLC_TELEMETRY_CAN_ID = _parse_can_id("PLC_TELEMETRY_CAN_ID", 0x105)
+PLC_AD2_CAN_ID = _parse_can_id("PLC_AD2_CAN_ID", 0x106)
 PLC_D14_CAN_ID = _parse_can_id("PLC_D14_CAN_ID", 0x103)
 _STALE_AFTER_SEC = float(os.environ.get("PLC_TELEM_STALE_SEC", "5.0"))
 _TEMP_X10_SCALE = 10.0
@@ -60,18 +68,21 @@ _TEMP_X10_SCALE = 10.0
 _lock = threading.Lock()
 _ad0_c: Optional[float] = None
 _ad1_c: Optional[float] = None
+_ad2_c: Optional[float] = None
 _d200_count: Optional[int] = None
 _da0_raw: Optional[int] = None
 _da1_raw: Optional[int] = None
 _d14_words: List[int] = [0, 0, 0, 0]
 _ad0_valid = False
 _ad1_valid = False
+_ad2_valid = False
 _d200_valid = False
 _da0_valid = False
 _da1_valid = False
 _d14_valid = False
 _last_rx_mono: float = 0.0
 _last_101_rx_mono: float = 0.0
+_last_ad2_rx_mono: float = 0.0
 _last_103_rx_mono: float = 0.0
 _last_raw: List[int] = []
 _last_d14_raw: List[int] = []
@@ -224,14 +235,48 @@ def _looks_like_legacy_float_101(raw8: bytes) -> bool:
 def decode_101_payload(
     data: List[int],
 ) -> Tuple[Optional[float], Optional[float], Optional[int], Optional[int]]:
-    """Return AD0 °C, AD1 °C, D200 count, DA0 raw from a 0x101 frame."""
+    """Return AD0 °C, AD1 °C, D200 count, DA0 raw from a 0x101/0x105 frame."""
     raw = _pad8(data)
-    if _looks_like_legacy_float_101(raw):
+    layout = os.environ.get("PLC_TELEM_LAYOUT", "101").strip().lower()
+    if layout != "101" and _looks_like_legacy_float_101(raw):
         t0 = _decode_channel_temperature(raw[0:4])
         t1 = _decode_channel_temperature(raw[4:8])
         return t0, t1, None, None
     ad0_x10, ad1_x10, d200, da0 = struct.unpack("<hhHH", raw[0:8])
-    return _temp_from_x10(ad0_x10), _temp_from_x10(ad1_x10), int(d200), int(da0)
+    has_da0 = len(data or []) >= 8
+    has_d200 = len(data or []) >= 6
+    return (
+        _temp_from_x10(ad0_x10),
+        _temp_from_x10(ad1_x10),
+        int(d200) if has_d200 else None,
+        int(da0) if has_da0 else None,
+    )
+
+
+def _ad2_full_scale() -> float:
+    try:
+        scale = float(os.environ.get("PLC_AD2_FULL_SCALE", "4095"))
+    except ValueError:
+        scale = 4095.0
+    return scale if scale > 0 else 4095.0
+
+
+def _ad2_volt_max() -> float:
+    try:
+        volts = float(os.environ.get("PLC_AD2_VOLT_MAX", "5"))
+    except ValueError:
+        volts = 5.0
+    return volts if volts > 0 else 5.0
+
+
+def decode_ad2_payload(data: List[int]) -> Optional[float]:
+    """AD2 volts from CAN 0x106 bytes 0–1 (uint16 raw, 0–4095 = 0–5 V)."""
+    raw = _pad8(data)
+    (counts,) = struct.unpack("<H", raw[0:2])
+    counts = int(counts)
+    if counts > 20000:
+        return None
+    return counts * _ad2_volt_max() / _ad2_full_scale()
 
 
 def decode_103_payload(data: List[int]) -> Tuple[int, int, int, int]:
@@ -251,7 +296,7 @@ def decode_plc_103_payload(data: List[int]) -> Tuple[int, int, int, int]:
 
 
 def _mark_stale_if_needed_unlocked() -> None:
-    global _ad0_valid, _ad1_valid, _d200_valid, _da0_valid, _da1_valid, _d14_valid
+    global _ad0_valid, _ad1_valid, _ad2_valid, _d200_valid, _da0_valid, _da1_valid, _d14_valid
     now = time.monotonic()
     if _last_101_rx_mono > 0 and now - _last_101_rx_mono > _STALE_AFTER_SEC:
         _ad0_valid = False
@@ -260,6 +305,8 @@ def _mark_stale_if_needed_unlocked() -> None:
         _da0_valid = False
         _da1_valid = False
         invalidate_d200_rpm()
+    if _last_ad2_rx_mono > 0 and now - _last_ad2_rx_mono > _STALE_AFTER_SEC:
+        _ad2_valid = False
     if _last_103_rx_mono > 0 and now - _last_103_rx_mono > _STALE_AFTER_SEC:
         _d14_valid = False
 
@@ -270,6 +317,7 @@ def get_snapshot() -> Dict[str, object]:
         return {
             "ad0_c": _ad0_c,
             "ad1_c": _ad1_c,
+            "ad2_c": _ad2_c,
             "d200_count": _d200_count,
             "da0_raw": _da0_raw,
             "da1_raw": _da1_raw,
@@ -279,6 +327,7 @@ def get_snapshot() -> Dict[str, object]:
             "d17": _d14_words[3],
             "ad0_valid": _ad0_valid,
             "ad1_valid": _ad1_valid,
+            "ad2_valid": _ad2_valid,
             "d200_valid": _d200_valid,
             "da0_valid": _da0_valid,
             "da1_valid": _da1_valid,
@@ -297,12 +346,13 @@ def get_monitor_payload() -> Dict[str, object]:
     out: Dict[str, object] = {
         "ad0_valid": bool(snap.get("ad0_valid")),
         "ad1_valid": bool(snap.get("ad1_valid")),
+        "ad2_valid": bool(snap.get("ad2_valid")),
         "d200_valid": bool(snap.get("d200_valid")),
         "da0_valid": bool(snap.get("da0_valid")),
         "da1_valid": bool(snap.get("da1_valid")),
         "d14_valid": bool(snap.get("d14_valid")),
     }
-    for key in ("ad0_c", "ad1_c", "d200_count", "da0_raw", "da1_raw"):
+    for key in ("ad0_c", "ad1_c", "ad2_c", "d200_count", "da0_raw", "da1_raw"):
         val = snap.get(key)
         if val is not None:
             out[key] = val
@@ -324,6 +374,8 @@ def handle_can_frame(data: List[int], can_id: Optional[int] = None) -> Dict[str,
     """
     if can_id is not None and int(can_id) == int(PLC_D14_CAN_ID):
         return _handle_d14_frame(data)
+    if can_id is not None and int(can_id) == int(PLC_AD2_CAN_ID):
+        return _handle_ad2_frame(data)
     return _handle_101_frame(data)
 
 
@@ -390,6 +442,44 @@ def _apply_101_word3(v612: int) -> Tuple[bool, bool]:
         _da1_valid = True
         da1_ch = True
     return d200_ch, da1_ch
+
+
+def _handle_ad2_frame(data: List[int]) -> Dict[str, object]:
+    global _ad2_c, _ad2_valid, _last_rx_mono, _last_ad2_rx_mono
+    global _last_notify_mono, _last_print_mono
+
+    raw8 = _pad8(data)
+    t2 = decode_ad2_payload(list(raw8))
+    changed = False
+    with _lock:
+        if t2 is not None:
+            _ad2_c = float(t2)
+            _ad2_valid = True
+            now_rx = time.monotonic()
+            _last_rx_mono = now_rx
+            _last_ad2_rx_mono = now_rx
+            changed = True
+
+    now = time.monotonic()
+    if changed and (now - _last_print_mono) >= _PRINT_MIN_SEC:
+        _last_print_mono = now
+        print(
+            f"[PLC RX] id={hex(PLC_AD2_CAN_ID)} AD2={None if t2 is None else round(t2, 3)}V "
+            f"valid={_ad2_valid} raw={[b for b in raw8]}"
+        )
+    if changed and (now - _last_notify_mono) >= _NOTIFY_MIN_SEC:
+        _last_notify_mono = now
+        _notify()
+
+    log: Dict[str, object] = {
+        "type": "plc_analog",
+        "direction": "rx",
+        "name": "AD2",
+        "ad2_c": t2,
+    }
+    if t2 is not None:
+        log["ad2_display"] = f"{t2:.2f} V"
+    return log
 
 
 def _handle_101_frame(data: List[int]) -> Dict[str, object]:
@@ -586,6 +676,16 @@ def ad1_display_text(can_ready: bool) -> str:
         _mark_stale_if_needed_unlocked()
         if _ad1_valid and _ad1_c is not None:
             return f"{_ad1_c:.2f} °C"
+    if not can_ready:
+        return "CAN disconnected"
+    return "Waiting for PLC data"
+
+
+def ad2_display_text(can_ready: bool) -> str:
+    with _lock:
+        _mark_stale_if_needed_unlocked()
+        if _ad2_valid and _ad2_c is not None:
+            return f"{_ad2_c:.2f} V"
     if not can_ready:
         return "CAN disconnected"
     return "Waiting for PLC data"

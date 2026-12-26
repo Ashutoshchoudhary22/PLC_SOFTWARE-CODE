@@ -1,0 +1,26 @@
+[
+  {
+    "date": "2026-11-16",
+    "start": "14:05:53",
+    "stop": "14:05:56",
+    "duration_sec": 2.4310126304626465,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-11-16",
+    "start": "14:06:00",
+    "stop": "14:06:04",
+    "duration_sec": 4.36196231842041,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-11-16",
+    "start": "14:06:27",
+    "stop": "14:06:29",
+    "duration_sec": 1.4581656455993652,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  }
+]

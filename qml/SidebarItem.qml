@@ -11,6 +11,7 @@ Rectangle {
     property string labelText: ""
     property string pageName: ""
     property bool isActive: false
+    property bool showLabel: true
 
     property color bg: "#050d14"
     property color bgCard: "#0f1c28"
@@ -20,38 +21,38 @@ Rectangle {
     property color iconHover: "#00b8d4"
     property color text: "#FFFFFF"
 
-    Layout.fillWidth: true
-    Layout.preferredHeight: 70
-    Layout.leftMargin: 10
-    Layout.rightMargin: 10
-    Layout.topMargin: 4
+    implicitWidth: itemRow.implicitWidth + (showLabel ? 22 : 16)
+    implicitHeight: 44
+    Layout.preferredHeight: 44
+    Layout.preferredWidth: implicitWidth
 
     radius: 8
     color: isActive ? bgCardActive : (mouseArea.pressed ? bgCardHover : bgCard)
-    border.color: isActive ? iconColor : "transparent"
-    border.width: isActive ? 1 : 0
+    border.color: isActive ? iconColor : "#1a3a52"
+    border.width: isActive ? 2 : 1
+
+    ToolTip.visible: !showLabel && mouseArea.containsMouse
+    ToolTip.text: root.labelText
 
     RowLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 14
-        anchors.rightMargin: 10
-        spacing: 12
+        id: itemRow
+        anchors.centerIn: parent
+        spacing: 7
 
-        Text {
-            text: root.iconText
-            color: root.iconColor
-            font.pixelSize: 22
-            Layout.preferredWidth: 32
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
+        NavIcon {
+            width: 22
+            height: 22
+            iconName: root.pageName
+            strokeColor: root.isActive ? root.iconColor : root.text
+            Layout.alignment: Qt.AlignVCenter
         }
 
         Text {
+            visible: root.showLabel
             text: root.labelText
-            color: root.text
-            font.pixelSize: 15
+            color: root.isActive ? root.iconColor : root.text
+            font.pixelSize: 13
             font.bold: root.isActive
-            Layout.fillWidth: true
             verticalAlignment: Text.AlignVCenter
         }
     }
@@ -59,6 +60,7 @@ Rectangle {
     MouseArea {
         id: mouseArea
         anchors.fill: parent
+        hoverEnabled: true
         onClicked: root.clicked()
     }
 }

@@ -79,6 +79,7 @@ from hardware.coolmay_plc import (
 from hardware.plc_telemetry import (
     ad0_display_text,
     ad1_display_text,
+    ad2_display_text,
     da0_display_text,
     da1_display_text,
     d14_display_text,
@@ -104,7 +105,12 @@ except Exception:
 class NotificationHistory(QAbstractListModel):
     """Model to store and manage command error notifications with timestamps."""
     
-    NOTIFICATION_FILE = "data/error_log.json"
+    NOTIFICATION_FILE = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "data",
+        "error_data",
+        "error_log.json",
+    )
     MAX_NOTIFICATIONS = 50
     
     def __init__(self, parent=None):
@@ -127,13 +133,38 @@ class NotificationHistory(QAbstractListModel):
     def _save_to_file(self):
         """Save notifications to local file."""
         try:
-            os.makedirs("data", exist_ok=True)
+            os.makedirs(os.path.dirname(self.NOTIFICATION_FILE), exist_ok=True)
             with open(self.NOTIFICATION_FILE, 'w', encoding='utf-8') as f:
                 json.dump({"notifications": self.notifications}, f, indent=2)
                 print(f"[DEBUG] Saved {len(self.notifications)} notifications to file")
         except Exception as e:
             print(f"[ERROR] Failed to save notification history: {e}")
     
+    def _append_daily_notification(self, notif: dict):
+        """Append a notification to day-wise data/error_data/errorDD-MM-YYYY.json (no 50-item cap)."""
+        try:
+            from logic.daily_json_store import (
+                atomic_write_json,
+                daily_json_path,
+                load_json_safe,
+                parse_date_obj,
+            )
+
+            dt = parse_date_obj(notif.get("timestamp"))
+            path = daily_json_path("error_data", "error", dt)
+            existing = load_json_safe(path, {})
+            items = existing.get("notifications") if isinstance(existing, dict) else []
+            if not isinstance(items, list):
+                items = []
+            items.insert(0, notif)
+            payload = {
+                "date": dt.strftime("%d-%m-%Y"),
+                "notifications": items,
+            }
+            atomic_write_json(path, payload)
+        except Exception as e:
+            print(f"[ERROR] Failed to save daily notification log: {e}")
+
     def add_notification(self, message: str, severity: str):
         """Add a new notification with timestamp."""
         timestamp = QDateTime.currentDateTime().toString("yyyy-MM-dd hh:mm:ss")
@@ -156,6 +187,7 @@ class NotificationHistory(QAbstractListModel):
         
         # Save to file off the UI thread
         run_background("notification_save", self._save_to_file)
+        run_background("notification_daily_save", lambda n=dict(notif): self._append_daily_notification(n))
     
     def rowCount(self, parent=QModelIndex()):
         return len(self.notifications)
@@ -304,6 +336,7 @@ class MachineBridge(QObject):
     machineInfoApiFinished = pyqtSignal(str, str)  # (operation: save|submit|update, result)
     machineInfoSynced = pyqtSignal()  # server pull OK (data written locally)
     machineInfoSyncFinished = pyqtSignal(bool)  # always after a pull attempt (incl. user click)
+    cameraNamesChanged = pyqtSignal()
     emergencyActiveChanged = pyqtSignal()
     plcCanStatusChanged = pyqtSignal()
     plcAnalogTelemetryChanged = pyqtSignal()
@@ -330,6 +363,7 @@ class MachineBridge(QObject):
         self._sync_timer.start(SYNC_INTERVAL_MS)
         QTimer.singleShot(2000, self._schedule_api_sync)
 
+        self._last_state_cache = None
         self._refresh_timer = QTimer(self)
         self._refresh_timer.timeout.connect(self._refresh_states)
         self._refresh_timer.start(150)
@@ -364,6 +398,8 @@ class MachineBridge(QObject):
         self._plc_can_timer.timeout.connect(self._poll_plc_can_status)
         self._plc_can_timer.start(1500)
         self._plc_snap_cache = None
+        self._camera_names_rev = 0
+        self._camera_names_cache = None
         self._plc_ui_timer = QTimer(self)
         self._plc_ui_timer.timeout.connect(self._poll_plc_analog_ui)
         self._plc_ui_timer.start(400)
@@ -406,6 +442,10 @@ class MachineBridge(QObject):
         self._socket_state_timer = QTimer(self)
         self._socket_state_timer.timeout.connect(self._emit_socket_state_snapshot)
         self._socket_state_timer.start(SOCKET_IO_STATE_EMIT_MS)
+        self._deferred_snapshot_timer = QTimer(self)
+        self._deferred_snapshot_timer.setSingleShot(True)
+        self._deferred_snapshot_timer.setInterval(30)
+        self._deferred_snapshot_timer.timeout.connect(self._emit_socket_state_snapshot)
         QTimer.singleShot(3000, self._emit_socket_state_snapshot)
 
     @pyqtProperty(QAbstractListModel, constant=True)
@@ -762,6 +802,11 @@ class MachineBridge(QObject):
             Q_ARG(int, state),
         )
 
+    def _schedule_snapshot_emit(self):
+        """Coalesce and defer state snapshot off the button click paint path."""
+        if not self._deferred_snapshot_timer.isActive():
+            self._deferred_snapshot_timer.start()
+
     @pyqtSlot(int, int)
     def _arm_command_ui_feedback(self, cmd: int, state: int):
         """Mark command pending and start timeout. Runs only on main Qt thread."""
@@ -778,10 +823,8 @@ class MachineBridge(QObject):
 
         fast_ui = not can_require_response()
         if fast_ui:
-            print(f"[DEBUG] Button clicked cmd=0x{cmd:02X} state={state} -> instant UI")
             self.set_button_color(cmd, self._color_for_gpio_state(state))
         else:
-            print(f"[DEBUG] Button clicked cmd=0x{cmd:02X} state={state} -> BLUE (pending armed)")
             self.set_button_color(cmd, COLOR_BLUE)
         self._pending_commands[cmd] = state
         self._pending_bus_sent[cmd] = False
@@ -811,7 +854,7 @@ class MachineBridge(QObject):
         self._emit_output_state_signals(cmd)
         if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
             self._force_up_down_partner_off_ui(cmd)
-        self._emit_socket_state_snapshot()
+        self._schedule_snapshot_emit()
 
     @pyqtSlot(int, int)
     def _arm_plc_only_ui_feedback(self, cmd: int, state: int):
@@ -832,7 +875,7 @@ class MachineBridge(QObject):
         self._emit_output_state_signals(cmd)
         if int(state) == 1 and int(cmd) in UP_DOWN_EXCLUSIVE:
             self._force_up_down_partner_off_ui(cmd)
-        self._emit_socket_state_snapshot()
+        self._schedule_snapshot_emit()
 
     def _on_can_send_success_threadsafe(self, cmd: int, state: int):
         QMetaObject.invokeMethod(
@@ -1050,16 +1093,37 @@ class MachineBridge(QObject):
         set_pcb_plate_polling(enabled)
 
     def _refresh_states(self):
-        self.litterStateChanged.emit()
-        self.sweepingStateChanged.emit()
-        self.leftExtendStateChanged.emit()
-        self.leftRetractStateChanged.emit()
-        self.rightExtendStateChanged.emit()
-        self.rightRetractStateChanged.emit()
-        self.frontUpStateChanged.emit()
-        self.frontDownStateChanged.emit()
-        self.rearUpStateChanged.emit()
-        self.rearDownStateChanged.emit()
+        snap = (
+            bool(get_litter_state()),
+            bool(get_sweeping_state()),
+            bool(get_left_extend_state()),
+            bool(get_left_retract_state()),
+            bool(get_right_extend_state()),
+            bool(get_right_retract_state()),
+            bool(get_front_up_state()),
+            bool(get_front_down_state()),
+            bool(get_rear_up_state()),
+            bool(get_rear_down_state()),
+        )
+        prev = self._last_state_cache
+        if snap == prev:
+            return
+        self._last_state_cache = snap
+        signals = (
+            self.litterStateChanged,
+            self.sweepingStateChanged,
+            self.leftExtendStateChanged,
+            self.leftRetractStateChanged,
+            self.rightExtendStateChanged,
+            self.rightRetractStateChanged,
+            self.frontUpStateChanged,
+            self.frontDownStateChanged,
+            self.rearUpStateChanged,
+            self.rearDownStateChanged,
+        )
+        for idx, sig in enumerate(signals):
+            if prev is None or snap[idx] != prev[idx]:
+                sig.emit()
 
     def _emit_output_state_signals(self, cmd: int) -> None:
         c = int(cmd) & 0xFF
@@ -1588,6 +1652,113 @@ class MachineBridge(QObject):
         )
         self.machineInfoApiFinished.emit("update", result)
 
+    @pyqtProperty(int, notify=cameraNamesChanged)
+    def cameraNamesRevision(self):
+        return self._camera_names_rev
+
+    def _get_camera_names_cached(self):
+        if self._camera_names_cache is None:
+            from app.camera_names_store import load_camera_names
+
+            self._camera_names_cache = load_camera_names()
+        return self._camera_names_cache
+
+    @pyqtSlot(result=str)
+    def getCameraNamesJson(self):
+        return json.dumps(self._get_camera_names_cached(), ensure_ascii=False)
+
+    @pyqtSlot(int, result=str)
+    def getBncCameraName(self, cam_id: int):
+        cid = str(int(cam_id))
+        return self._get_camera_names_cached().get("bnc", {}).get(cid) or f"BNC {cid}"
+
+    @pyqtSlot(int, result=str)
+    def getMdvrCameraName(self, cam_id: int):
+        cid = str(int(cam_id))
+        return self._get_camera_names_cached().get("mdvr", {}).get(cid) or f"MDVR {cid}"
+
+    @pyqtSlot(int, result=bool)
+    def isBncCameraEnabled(self, cam_id: int):
+        cid = str(int(cam_id))
+        return bool(self._get_camera_names_cached().get("bnc_enabled", {}).get(cid, True))
+
+    @pyqtSlot(int, result=bool)
+    def isMdvrCameraEnabled(self, cam_id: int):
+        cid = str(int(cam_id))
+        return bool(self._get_camera_names_cached().get("mdvr_enabled", {}).get(cid, True))
+
+    @pyqtSlot(result=int)
+    def getGpsSaveIntervalSec(self):
+        return int(self._get_camera_names_cached().get("gps_save_interval_sec", 2) or 2)
+
+    @pyqtSlot(result=int)
+    def getScreenshotIntervalMin(self):
+        return int(self._get_camera_names_cached().get("screenshot_interval_min", 5) or 5)
+
+    @pyqtSlot(result=float)
+    def getRpmToKmhFactor(self):
+        try:
+            v = float(self._get_camera_names_cached().get("rpm_to_kmh_factor", 1.0))
+            return v if v > 0 else 1.0
+        except (TypeError, ValueError):
+            return 1.0
+
+    @pyqtSlot(result=float)
+    def getPressureMultiplier(self):
+        try:
+            v = float(self._get_camera_names_cached().get("pressure_multiplier", 1.0))
+            return v if v > 0 else 1.0
+        except (TypeError, ValueError):
+            return 1.0
+
+    @pyqtSlot(str, str, result=str)
+    def getNavLabel(self, page_name: str, default_label: str):
+        key = str(page_name or "").strip()
+        labels = self._get_camera_names_cached().get("nav_labels") or {}
+        if isinstance(labels, dict) and labels.get(key):
+            return str(labels.get(key))
+        return str(default_label or "")
+
+    @pyqtSlot(str, result=bool)
+    def saveNavLabelsJson(self, labels_json: str):
+        try:
+            from app.camera_names_store import load_camera_names, save_camera_names
+
+            incoming = json.loads(labels_json or "{}")
+            if not isinstance(incoming, dict):
+                return False
+            current = load_camera_names()
+            current["nav_labels"] = incoming
+            saved = save_camera_names(current)
+            self._camera_names_cache = saved
+            self._camera_names_rev += 1
+            self.cameraNamesChanged.emit()
+            return True
+        except Exception as exc:
+            print(f"[NAV] saveNavLabelsJson failed: {exc}")
+            return False
+
+    @pyqtSlot(str, result=bool)
+    def saveCameraNamesJson(self, payload_json: str):
+        try:
+            from app.camera_names_store import save_camera_names
+
+            raw = json.loads(payload_json or "{}")
+            saved = save_camera_names(raw)
+            self._camera_names_cache = saved
+            self._camera_names_rev += 1
+            self.cameraNamesChanged.emit()
+            try:
+                from logic.socket_client import emit_camera_config
+
+                emit_camera_config(saved)
+            except Exception:
+                pass
+            return True
+        except Exception as exc:
+            print(f"[CAMERA] saveCameraNamesJson failed: {exc}")
+            return False
+
     @pyqtSlot(str, str, str, str, str)
     def saveMachineInfoToApi(self, machine_id, client_name, location, plate, password):
         run_background(
@@ -1654,6 +1825,8 @@ class MachineBridge(QObject):
             snap.get("ad0_c"),
             snap.get("ad1_valid"),
             snap.get("ad1_c"),
+            snap.get("ad2_valid"),
+            snap.get("ad2_c"),
             snap.get("d200_valid"),
             snap.get("d200_count"),
             snap.get("da0_valid"),
@@ -1669,6 +1842,7 @@ class MachineBridge(QObject):
             if (
                 snap.get("ad0_valid")
                 or snap.get("ad1_valid")
+                or snap.get("ad2_valid")
                 or                 snap.get("d200_valid")
                 or snap.get("da0_valid")
                 or snap.get("d14_valid")
@@ -1693,6 +1867,23 @@ class MachineBridge(QObject):
         return ad1_display_text(self._plc_can_ready_for_analog())
 
     @pyqtSlot(result=str)
+    def getPlcAd2TemperatureDisplay(self):
+        return ad2_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcAd2ScaledDisplay(self):
+        raw = str(ad2_display_text(self._plc_can_ready_for_analog()) or "").strip()
+        if not raw.endswith("V"):
+            return raw
+        num_part = raw[:-1].strip()
+        try:
+            val = float(num_part)
+        except (TypeError, ValueError):
+            return raw
+        mult = self.getPressureMultiplier()
+        return f"{val * mult:.2f} V"
+
+    @pyqtSlot(result=str)
     def getPlcD200CountDisplay(self):
         return d200_display_text(self._plc_can_ready_for_analog())
 
@@ -1703,6 +1894,16 @@ class MachineBridge(QObject):
     @pyqtSlot(result=str)
     def getPlcD200RpmDisplay(self):
         return d200_rpm_display_text(self._plc_can_ready_for_analog())
+
+    @pyqtSlot(result=str)
+    def getPlcD200KmhDisplay(self):
+        raw = str(d200_rpm_display_text(self._plc_can_ready_for_analog()) or "").strip()
+        try:
+            rpm = float(raw)
+        except (TypeError, ValueError):
+            return raw
+        factor = self.getRpmToKmhFactor()
+        return f"{rpm * factor:.2f}"
 
     @pyqtSlot(result=str)
     def getPlcDa0Display(self):

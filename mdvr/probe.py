@@ -12,13 +12,17 @@ _finished = False
 _TIMEOUT = int(os.environ.get("MDVR_PROBE_TIMEOUT_SEC", "18"))
 
 
-def _probe_enabled() -> bool:
+def probe_enabled() -> bool:
     return os.environ.get("MDVR_PROBE", "1").strip().lower() not in (
         "0",
         "false",
         "no",
         "off",
     )
+
+
+def _probe_enabled() -> bool:
+    return probe_enabled()
 
 
 def _enabled_ids() -> List[int]:

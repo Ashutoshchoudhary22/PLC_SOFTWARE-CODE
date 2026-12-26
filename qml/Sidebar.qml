@@ -22,266 +22,245 @@ Rectangle {
 
     color: sidebar.bg
     property string activeItem: appController.currentPage
+    property bool showLabels: false
+    property int navLabelRev: 0
 
-    ColumnLayout {
+    function navLabel(pageName, fallbackText) {
+        var _r = navLabelRev
+        if (typeof machineBridge !== "undefined")
+            return machineBridge.getNavLabel(pageName, fallbackText)
+        return fallbackText
+    }
+
+    Connections {
+        target: (typeof machineBridge !== "undefined") ? machineBridge : null
+        function onCameraNamesChanged() {
+            sidebar.navLabelRev += 1
+        }
+    }
+
+    // Bottom hairline divider
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 1
+        color: sidebar.border
+    }
+
+    RowLayout {
         anchors.fill: parent
-        spacing: 0
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        spacing: 8
 
-        Item {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 100
-            Text {
+        // Brand mark
+        Text {
+            text: "DYNACLEAN"
+            color: sidebar.iconColor
+            font.pixelSize: 16
+            font.bold: true
+            Layout.rightMargin: 6
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        // Arrow button beside icons to expand/collapse labels
+        Rectangle {
+            id: labelToggleBtn
+            Layout.preferredWidth: 36
+            Layout.preferredHeight: 40
+            radius: 6
+            color: labelToggleMouse.pressed ? sidebar.bgCardHover : sidebar.bgCard
+            border.color: sidebar.showLabels ? sidebar.iconColor : sidebar.border
+            border.width: 1
+
+            NavIcon {
                 anchors.centerIn: parent
-                text: "DYNACLEAN"
-                color: sidebar.iconColor
-                font.pixelSize: 24
-                font.bold: true
+                width: 20
+                height: 20
+                iconName: sidebar.showLabels ? "arrowLeft" : "arrowRight"
+                strokeColor: sidebar.iconColor
+                strokeW: 2.5
+            }
+
+            ToolTip.visible: labelToggleMouse.containsMouse
+            ToolTip.text: sidebar.showLabels ? "Hide labels" : "Show labels"
+
+            MouseArea {
+                id: labelToggleMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: sidebar.showLabels = !sidebar.showLabels
             }
         }
 
-
-        ScrollView {
+        // Horizontal scrollable icon + label strip
+        Flickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            ScrollBar.vertical.policy: ScrollBar.AsNeeded
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            contentWidth: navRow.implicitWidth
+            boundsBehavior: Flickable.StopAtBounds
 
-            ColumnLayout {
-                width: sidebar.width
-                spacing: 0
+            RowLayout {
+                id: navRow
+                height: parent.height
+                spacing: 8
 
-        SidebarItem {
-            iconText: "🔄"
-            labelText: "Operations"
-            pageName: "FollowUpPage"
-            isActive: sidebar.activeItem === "FollowUpPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("FollowUpPage")
-        }
-
-        SidebarItem {
-            iconText: "⚙"
-            labelText: "Functions"
-            pageName: "SweeperControlsPage"
-            isActive: sidebar.activeItem === "SweeperControlsPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("SweeperControlsPage")
-        }
-
-        SidebarItem {
-            iconText: "📦"
-            labelText: "Dumping"
-            pageName: "DumpingPage"
-            isActive: sidebar.activeItem === "DumpingPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("DumpingPage")
-        }
-
-        SidebarItem {
-            iconText: "📊"
-            labelText: "Reports"
-            pageName: "ReportsPage"
-            isActive: sidebar.activeItem === "ReportsPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("ReportsPage")
-        }
-
-        SidebarItem {
-            iconText: "📋"
-            labelText: "Machine Info"
-            pageName: "MachineInfoPage"
-            isActive: sidebar.activeItem === "MachineInfoPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: {
-                if (sidebar.activeItem === "MachineInfoPage") {
-                    machineBridge.refreshMachineInfoFromApiNow()
+                SidebarItem {
+                    iconText: "🔄"
+                    labelText: sidebar.navLabel("FollowUpPage", "Operations")
+                    pageName: "FollowUpPage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "FollowUpPage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("FollowUpPage")
                 }
-                sidebar.pageRequested("MachineInfoPage")
-            }
-        }
 
-        /* HMI32 Monitor — hidden; telemetry shown on Operations (FRONT BRUSHES strip)
-        SidebarItem {
-            iconText: "📡"
-            labelText: "HMI32 Monitor"
-            pageName: "Hmi32Monitor"
-            isActive: sidebar.activeItem === "Hmi32Monitor"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("Hmi32Monitor")
-        }
-        */
-
-        /*
-        SidebarItem {
-            iconText: "📏"
-            labelText: "A25 Sensor"
-            pageName: "A25Sensor"
-            isActive: sidebar.activeItem === "A25Sensor"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("A25Sensor")
-        }
-
-        SidebarItem {
-            iconText: "💧"
-            labelText: "Water Pressure"
-            pageName: "WaterPressurePage"
-            isActive: sidebar.activeItem === "WaterPressurePage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("WaterPressurePage")
-        }
-        */
-
-        SidebarItem {
-            iconText: "📷"
-            labelText: "Camera"
-            pageName: "CameraPage"
-            isActive: sidebar.activeItem === "CameraPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("CameraPage")
-        }
-
-        SidebarItem {
-            iconText: "🗺"
-            labelText: "Live Map"
-            pageName: "LiveMapPage"
-            isActive: sidebar.activeItem === "LiveMapPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("LiveMapPage")
-        }
-
-        SidebarItem {
-            iconText: "📍"
-            labelText: "GPS Track"
-            pageName: "GpsTrackPage"
-            isActive: sidebar.activeItem === "GpsTrackPage"
-            bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
-            bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
-            iconHover: sidebar.iconHover; text: sidebar.text
-            onClicked: sidebar.pageRequested("GpsTrackPage")
-        }
-
-            }
-        }
-
-        Item {
-            id: emergencyFooter
-            Layout.fillWidth: true
-            Layout.preferredHeight: 52
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-            Layout.bottomMargin: 8
-
-            property bool emergencyOn: false
-            Component.onCompleted: {
-                if (typeof machineBridge !== "undefined")
-                    emergencyOn = machineBridge.isEmergencyActive()
-            }
-            Connections {
-                target: (typeof machineBridge !== "undefined") ? machineBridge : null
-                function onEmergencyActiveChanged() {
-                    emergencyFooter.emergencyOn = machineBridge.isEmergencyActive()
+                SidebarItem {
+                    iconText: "⚙"
+                    labelText: sidebar.navLabel("SweeperControlsPage", "Functions")
+                    pageName: "SweeperControlsPage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "SweeperControlsPage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("SweeperControlsPage")
                 }
-            }
 
-            Button {
-                anchors.fill: parent
-                visible: !emergencyFooter.emergencyOn
-                text: "EMERGENCY ON"
-                font.pixelSize: 13
-                font.bold: true
-                enabled: typeof machineBridge !== "undefined"
-                background: Rectangle {
-                    color: parent.hovered ? "#5c1010" : "#3d0a0a"
-                    border.color: "#e53935"
-                    border.width: 2
+                SidebarItem {
+                    iconText: "📦"
+                    labelText: sidebar.navLabel("DumpingPage", "Dumping")
+                    pageName: "DumpingPage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "DumpingPage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("DumpingPage")
                 }
-                contentItem: Text {
-                    text: parent.text
-                    color: "#ffffff"
-                    font: parent.font
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                onClicked: {
-                    emergencyFooter.emergencyOn = true
-                    machineBridge.emergencyStop()
-                }
-            }
 
-            Button {
-                id: emergencyOffBtn
-                anchors.fill: parent
-                visible: emergencyFooter.emergencyOn
-                text: "EMERGENCY OFF"
-                font.pixelSize: 13
-                font.bold: true
-                enabled: typeof machineBridge !== "undefined"
-                background: Rectangle {
-                    color: emergencyOffBtn.hovered ? "#1b5e20" : "#2e7d32"
-                    border.color: "#69f0ae"
-                    border.width: 2
+                /* Reports — hidden from header
+                SidebarItem {
+                    iconText: "📊"
+                    labelText: sidebar.navLabel("ReportsPage", "Reports")
+                    pageName: "ReportsPage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "ReportsPage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("ReportsPage")
                 }
-                contentItem: Text {
-                    text: emergencyOffBtn.text
-                    color: "#ffffff"
-                    font: emergencyOffBtn.font
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                onClicked: {
-                    machineBridge.emergencyRelease()
-                    emergencyFooter.emergencyOn = false
-                }
-            }
-        }
+                */
 
-        Item {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 80
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-            Layout.bottomMargin: 20
+                SidebarItem {
+                    iconText: "📋"
+                    labelText: sidebar.navLabel("MachineInfoPage", "Machine Info")
+                    pageName: "MachineInfoPage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "MachineInfoPage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: {
+                        if (sidebar.activeItem === "MachineInfoPage") {
+                            machineBridge.refreshMachineInfoFromApiNow()
+                        }
+                        sidebar.pageRequested("MachineInfoPage")
+                    }
+                }
 
-            Button {
-                anchors.fill: parent
-                text: appController.isFullscreen ? "LOG OUT" : "LOG IN"
-                font.pixelSize: 14
-                font.bold: true
-                background: Rectangle {
-                    color: parent.hovered ? sidebar.bgCardActive : sidebar.bgCardHover
-                    border.color: sidebar.borderHover
-                    border.width: 1
+                /* HMI32 Monitor — hidden
+                SidebarItem {
+                    iconText: "📡"
+                    labelText: "HMI32 Monitor"
+                    pageName: "Hmi32Monitor"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "Hmi32Monitor"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("Hmi32Monitor")
                 }
-                contentItem: Text {
-                    text: parent.text
-                    color: sidebar.text
-                    font: parent.font
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                */
+
+                /* A25 Sensor — hidden
+                SidebarItem {
+                    iconText: "📏"
+                    labelText: "A25 Sensor"
+                    pageName: "A25Sensor"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "A25Sensor"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("A25Sensor")
                 }
-                onClicked: appController.isFullscreen ? appController.logout() : appController.loginFullscreen()
+                */
+
+                /* Water Pressure — hidden
+                SidebarItem {
+                    iconText: "💧"
+                    labelText: "Water Pressure"
+                    pageName: "WaterPressurePage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "WaterPressurePage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("WaterPressurePage")
+                }
+                */
+
+                SidebarItem {
+                    iconText: "📷"
+                    labelText: sidebar.navLabel("CameraPage", "Camera")
+                    pageName: "CameraPage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "CameraPage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("CameraPage")
+                }
+
+                SidebarItem {
+                    iconText: "🗺"
+                    labelText: sidebar.navLabel("LiveMapPage", "Map")
+                    pageName: "LiveMapPage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "LiveMapPage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("LiveMapPage")
+                }
+
+                /* GPS Track — hidden
+                SidebarItem {
+                    iconText: "📍"
+                    labelText: "GPS Track"
+                    pageName: "GpsTrackPage"
+                    showLabel: sidebar.showLabels
+                    isActive: sidebar.activeItem === "GpsTrackPage"
+                    bg: sidebar.bg; bgCard: sidebar.bgCard; bgCardHover: sidebar.bgCardHover
+                    bgCardActive: sidebar.bgCardActive; iconColor: sidebar.iconColor
+                    iconHover: sidebar.iconHover; text: sidebar.text
+                    onClicked: sidebar.pageRequested("GpsTrackPage")
+                }
+                */
             }
         }
     }
+
+    /* Emergency button — hidden from header
+    Item {
+        id: emergencyFooter
+        ...
+    }
+    */
 }

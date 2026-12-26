@@ -83,7 +83,6 @@ Rectangle {
                     asynchronous: true
                     cache: true
                     smooth: true
-                    mipmap: true
 
                     source: {
                         if (card.isOn && card.imageOn !== "")
@@ -196,7 +195,6 @@ Rectangle {
             card.acceptClicks = false
             clickDebounceTimer.start()
 
-            console.log("StatusCard user click:", card.title, "current state:", card.isOn)
             card.userAction = true
             if (card.isOn) {
                 card.turnedOff()

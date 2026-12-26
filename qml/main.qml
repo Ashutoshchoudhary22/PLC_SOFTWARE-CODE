@@ -56,6 +56,8 @@ ApplicationWindow {
         "A25Sensor": "A25Sensor.qml",
         "WaterPressurePage": "WaterPressurePage.qml",
         "CameraPage": "CameraPage.qml",
+        "CameraSettingsPage": "CameraSettingsPage.qml",
+        "HeaderSettingsPage": "HeaderSettingsPage.qml",
         "GpsTrackPage": "GpsTrackPage.qml",
         "LiveMapPage": "LiveMapPage.qml"
     })
@@ -380,13 +382,14 @@ ApplicationWindow {
 }
     }
 
-    RowLayout {
+    ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
         Sidebar {
-            Layout.preferredWidth: 220
-            Layout.fillHeight: true
+            id: topHeader
+            Layout.fillWidth: true
+            Layout.preferredHeight: 60
             onPageRequested: appController.showPage(pageName)
         }
 

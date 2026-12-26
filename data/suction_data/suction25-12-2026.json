@@ -1,0 +1,105 @@
+[
+  {
+    "date": "2026-12-25",
+    "start": "16:51:20",
+    "stop": "16:51:20",
+    "duration_sec": 0.1293349266052246,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "19:41:14",
+    "stop": "19:41:15",
+    "duration_sec": 0.35585713386535645,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "19:41:16",
+    "stop": "19:41:21",
+    "duration_sec": 4.757397890090942,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "19:41:49",
+    "stop": "19:41:49",
+    "duration_sec": 0.22098755836486816,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "19:41:50",
+    "stop": "19:41:50",
+    "duration_sec": 0.2364802360534668,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "19:41:50",
+    "stop": "19:41:51",
+    "duration_sec": 0.3849375247955322,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "19:44:20",
+    "stop": "19:44:20",
+    "duration_sec": 0.18211627006530762,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "19:44:20",
+    "stop": "19:44:20",
+    "duration_sec": 0.33623504638671875,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "19:44:21",
+    "stop": "19:44:21",
+    "duration_sec": 0.522819995880127,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "20:09:16",
+    "stop": "20:09:16",
+    "duration_sec": 0.20079588890075684,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "20:09:16",
+    "stop": "20:09:16",
+    "duration_sec": 0.13085174560546875,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "20:09:17",
+    "stop": "20:09:17",
+    "duration_sec": 0.3890721797943115,
+    "machine_id": "pi-d2f571cc6a",
+    "synced": true
+  },
+  {
+    "date": "2026-12-25",
+    "start": "20:09:17",
+    "stop": null,
+    "duration_sec": 0.0,
+    "machine_id": "pi-d2f571cc6a"
+  }
+]

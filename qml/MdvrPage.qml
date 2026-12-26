@@ -8,6 +8,9 @@ Rectangle {
     color: root.bg
 
     readonly property int channelCount: mdvrController.channelCount()
+    readonly property int camNamesRev: machineBridge.cameraNamesRevision
+    readonly property int tileWidth: Math.max(100, Math.floor((mdvrRoot.width - 50) / 4))
+    readonly property int tileHeight: Math.max(84, Math.round(tileWidth * 0.72))
 
     Component.onCompleted: {
         if (cameraController.isActive)
@@ -38,30 +41,54 @@ Rectangle {
                 + " · need Ethernet on 192.168.31.x (not WiFi-only)"
         }
 
-        GridLayout {
+        Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: channelCount <= 1 ? 1 : 2
-            rowSpacing: 8
-            columnSpacing: 8
+            visible: !mdvrController.rtspConnected || !mdvrController.isActive
+            color: "#121212"
+            border.color: root.border
+            border.width: 1
+            radius: 4
 
-            Repeater {
-                model: channelCount
+            Text {
+                anchors.centerIn: parent
+                color: root.textDim
+                font.pixelSize: 14
+                horizontalAlignment: Text.AlignHCenter
+                text: mdvrController.isBusy
+                    ? "Checking RTSP connection…"
+                    : "RTSP not connected — cameras hidden"
+            }
+        }
 
-                delegate: Rectangle {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: 120
-                    Layout.minimumHeight: channelCount <= 2 ? 160 : 120
-                    color: "#0a0a0a"
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: mdvrController.rtspConnected && mdvrController.isActive
+            clip: true
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+            Flow {
+                width: mdvrRoot.width - 24
+                spacing: 8
+
+                Repeater {
+                    model: channelCount
+
+                    delegate: Rectangle {
+                        width: mdvrRoot.tileWidth
+                        height: mdvrRoot.tileHeight
+                        color: "#0a0a0a"
                     border.color: root.border
                     border.width: 1
                     radius: 4
                     clip: true
 
                     property int camId: index + 1
+                    property bool camVisible: mdvrRoot.camNamesRev >= 0 ? machineBridge.isMdvrCameraEnabled(camId) : true
                     property bool streamOn: mdvrController.streamEnabled(camId)
                     property bool hasSignal: mdvrController.channelProbeOk(camId)
+                    visible: camVisible
 
                     Rectangle {
                         anchors.left: parent.left
@@ -76,7 +103,7 @@ Rectangle {
                             color: root.text
                             font.pixelSize: 10
                             elide: Text.ElideRight
-                            text: "CH" + camId + "  " + mdvrController.streamUrl(camId)
+                            text: mdvrRoot.camNamesRev >= 0 ? machineBridge.getMdvrCameraName(camId) : ("CH" + camId)
                         }
                     }
 
@@ -84,7 +111,7 @@ Rectangle {
                         anchors.fill: parent
                         anchors.margins: 1
                         anchors.topMargin: 26
-                        active: mdvrController.isActive && streamOn && hasSignal
+                        active: mdvrController.rtspConnected && mdvrController.isActive && streamOn && hasSignal
                         sourceComponent: Component {
                             MdvrVideo {
                                 channelId: camId
@@ -107,16 +134,18 @@ Rectangle {
                         font.pixelSize: 12
                         horizontalAlignment: Text.AlignHCenter
                         text: {
+                            var label = mdvrRoot.camNamesRev >= 0 ? machineBridge.getMdvrCameraName(camId) : ("CH" + camId)
                             if (!mdvrController.isActive)
-                                return "CH" + camId
+                                return label
                             if (!streamOn)
-                                return "CH" + camId + "\noff (MDVR_STREAM_IDS)"
+                                return label + "\noff (MDVR_STREAM_IDS)"
                             if (!hasSignal)
-                                return "CH" + camId + "\nNo stream"
+                                return label + "\nNo stream"
                             return ""
                         }
                     }
                 }
+            }
             }
         }
 

@@ -1,3 +1,8 @@
 {
-  "machineId": "pi-d2f571cc6a"
+  "machineId": "pi-d2f571cc6a",
+  "clientName": "dsv",
+  "location": "delhi",
+  "vehiclePlateNo": "dl95d2356",
+  "password": "12345678",
+  "confirmPassword": "12345678"
 }

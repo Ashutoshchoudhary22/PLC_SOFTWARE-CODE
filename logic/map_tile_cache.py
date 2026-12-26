@@ -52,9 +52,14 @@ def get_tile_template() -> str:
 
 
 def get_tile_fallbacks():
-    if google_tile_template() or os.environ.get("MAP_TILE_URL", "").strip():
+    if os.environ.get("MAP_TILE_URL", "").strip():
         return []
-    return list(_TILE_FALLBACKS_OSM)
+    # Always allow Esri/OSM fallback if Google tile request fails/blocks
+    fallbacks = []
+    if google_tile_template():
+        fallbacks.append(_ESRI_DEFAULT)
+    fallbacks.extend(_TILE_FALLBACKS_OSM)
+    return fallbacks
 
 
 def uses_google_maps_tiles() -> bool:
@@ -67,8 +72,17 @@ TIMEOUT_SEC = float(os.environ.get("MAP_TILE_TIMEOUT_SEC", "6"))
 
 _lock = threading.Lock()
 _inflight = set()
+_ready_keys = set()
+_missing_keys = {}  # key -> last_checked_ts (short negative cache to avoid hammering disk)
 _tile_hooks = []
 _tile_hooks_lock = threading.Lock()
+
+
+def _valid_tile_xy(z: int, x: int, y: int) -> bool:
+    if z < 0 or z > 20:
+        return False
+    limit = 1 << z
+    return 0 <= x < limit and 0 <= y < limit
 
 
 def register_tile_saved_hook(callback):
@@ -160,6 +174,10 @@ def _download(z: int, x: int, y: int, dest: str) -> bool:
         with open(tmp, "wb") as f:
             f.write(data)
         os.replace(tmp, dest)
+        key = f"{int(z)}/{int(x)}/{int(y)}"
+        with _lock:
+            _ready_keys.add(key)
+            _missing_keys.pop(key, None)
         _notify_tile_saved(z, x, y)
     except OSError:
         try:
@@ -176,19 +194,26 @@ def ensure_tile(z: int, x: int, y: int, *, background: bool = True):
         zi, xi, yi = int(z), int(x), int(y)
     except (TypeError, ValueError):
         return None
-    if zi < 0 or zi > 20:
+    if not _valid_tile_xy(zi, xi, yi):
         return None
 
+    key = f"{zi}/{xi}/{yi}"
     path = _tile_path(zi, xi, yi)
+    with _lock:
+        is_known_ready = key in _ready_keys
+    if is_known_ready and os.path.isfile(path):
+        return path
     if os.path.isfile(path):
         if _cached_tile_ok(path):
+            with _lock:
+                _ready_keys.add(key)
+                _missing_keys.pop(key, None)
             return path
         try:
             os.remove(path)
         except OSError:
             pass
 
-    key = f"{zi}/{xi}/{yi}"
     with _lock:
         if key in _inflight:
             return path if os.path.isfile(path) else None
@@ -221,14 +246,53 @@ def queue_tile_fetch(z: int, x: int, y: int) -> None:
     ensure_tile(z, x, y, background=True)
 
 
+def is_tile_ready(z: int, x: int, y: int) -> bool:
+    """Fast check for QML: True iff a valid cached tile file exists on disk."""
+    try:
+        zi, xi, yi = int(z), int(x), int(y)
+    except (TypeError, ValueError):
+        return False
+    if not _valid_tile_xy(zi, xi, yi):
+        return False
+    key = f"{zi}/{xi}/{yi}"
+    with _lock:
+        if key in _ready_keys:
+            return True
+        last_miss = _missing_keys.get(key)
+        if last_miss and (time.monotonic() - last_miss) < 0.75:
+            return False
+    path = os.path.join(CACHE_ROOT, str(zi), str(xi), f"{yi}.png")
+    ok = _cached_tile_ok(path)
+    with _lock:
+        if ok:
+            _ready_keys.add(key)
+            _missing_keys.pop(key, None)
+        else:
+            _missing_keys[key] = time.monotonic()
+            if len(_missing_keys) > 2000:
+                _missing_keys.clear()
+    return ok
+
+
 def tile_ready_path(z: int, x: int, y: int):
     """Return cache path only when a valid tile is already on disk."""
     try:
         zi, xi, yi = int(z), int(x), int(y)
     except (TypeError, ValueError):
         return None
+    if not _valid_tile_xy(zi, xi, yi):
+        return None
+    key = f"{zi}/{xi}/{yi}"
     path = _tile_path(zi, xi, yi)
+    with _lock:
+        if key in _ready_keys:
+            if os.path.isfile(path):
+                return path
+            _ready_keys.discard(key)
     if _cached_tile_ok(path):
+        with _lock:
+            _ready_keys.add(key)
+            _missing_keys.pop(key, None)
         return path
     return None
 
@@ -240,12 +304,23 @@ def _prefetch_worker(z: int, ordered_xy):
 
 def prefetch_tiles(z: int, tcx: int, tcy: int, radius: int = 1) -> None:
     """Download visible tiles off the UI thread; center tile first, then parallel workers."""
+    try:
+        zi = int(z)
+        cx, cy = int(tcx), int(tcy)
+    except (TypeError, ValueError):
+        return
+    if zi < 0 or zi > 20:
+        return
     cells = []
     for dy in range(-radius, radius + 1):
         for dx in range(-radius, radius + 1):
-            cells.append((tcx + dx, tcy + dy, abs(dx) + abs(dy)))
+            tx, ty = cx + dx, cy + dy
+            if _valid_tile_xy(zi, tx, ty):
+                cells.append((tx, ty, abs(dx) + abs(dy)))
     cells.sort(key=lambda c: c[2])
     ordered = [(c[0], c[1]) for c in cells]
+    if not ordered:
+        return
 
     def batch():
         # center first so the view fills quickly

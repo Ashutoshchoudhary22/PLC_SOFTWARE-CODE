@@ -1,5 +1,8 @@
 {
   "backendBaseUrl": "https://monitor.dynacleanindustries.com",
+  "backendFallbackUrls": [
+    "http://72.61.237.99:9002"
+  ],
   "canRequireResponse": false,
   "cameraAutoSave": true,
   "cameraClipSec": 120,

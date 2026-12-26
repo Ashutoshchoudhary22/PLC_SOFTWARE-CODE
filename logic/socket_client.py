@@ -19,7 +19,7 @@ Env vars (see app.config):
   SOCKET_IO_ENABLED=1         set to "0"/"false" to disable
   SOCKET_IO_URL=...           optional override
   data/backend.json           { "backendBaseUrl": "https://monitor.dynacleanindustries.com" }
-  Local dev example:          { "backendBaseUrl": "http://<pc-ip>:4002" }
+  Local dev example:          { "backendBaseUrl": "http://<pc-ip>:9002" }
   SOCKET_IO_PATH=/socket.io   optional override if server uses custom path
 """
 import json
@@ -259,6 +259,19 @@ def emit_camera_frame(
     if height is not None:
         payload["height"] = int(height)
     _emit_or_queue("machine:camera:frame", payload)
+
+
+def emit_camera_config(config: Dict[str, Any]) -> None:
+    """Sync camera display names + visibility ticks to Monitor PLC backend/UI."""
+    if not isinstance(config, dict):
+        return
+    payload = _envelope({
+        "bnc": config.get("bnc") or {},
+        "mdvr": config.get("mdvr") or {},
+        "bnc_enabled": config.get("bnc_enabled") or {},
+        "mdvr_enabled": config.get("mdvr_enabled") or {},
+    })
+    _emit_or_queue("machine:camera:config", payload)
 
 
 def emit_a25(distance: Any, raw_data: Any = None, status: Any = None) -> None:
